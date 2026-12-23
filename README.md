@@ -12,6 +12,14 @@ The part every ETA program shares: how ETA sends bit-perfect audio over Ethernet
 **Uses:** nothing.
 **Used by:** [eta-sender](https://github.com/etaaudio/eta-sender), [eta-receiver](https://github.com/etaaudio/eta-receiver) and [Lyte OS](https://github.com/etaaudio/lyte-os).
 
+A change here travels up by itself: each project looks for newer versions of what it links to, tests them, and takes them only when every test passes.
+
+```
+eta-protocol ─▶ eta-sender ───▶ ETA, BAE Sender
+     ├────────▶ eta-receiver ─▶ ETA, ODE
+     └────────▶ Lyte OS
+```
+
 ```sh
 sh tests/run.sh          # unit tests
 sh tests/decode_test.sh  # the file decoder against the reference flac (needs flac)
