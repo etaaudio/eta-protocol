@@ -1,0 +1,20 @@
+# eta-protocol
+
+The part every ETA program shares: how ETA sends bit-perfect audio over Ethernet, written down and as C code.
+
+**To use ETA, download it from [ETA](https://github.com/etaaudio/ETA/releases/latest).** This repository is for building ETA programs.
+
+- [`docs/SPEC.md`](docs/SPEC.md): the protocol
+- [`docs/status-socket.md`](docs/status-socket.md): how `eta-tui` and ETA Player talk to a running sender or receiver
+- `common/`: packets, clocks, sample formats, the file decoder and the test signal, in C11 with no dependencies
+- `tools/eta-mkfile.c`: makes test files
+
+**Uses:** nothing.
+**Used by:** [eta-sender](https://github.com/etaaudio/eta-sender), [eta-receiver](https://github.com/etaaudio/eta-receiver) and [Lyte OS](https://github.com/etaaudio/lyte-os).
+
+```sh
+sh tests/run.sh          # unit tests
+sh tests/decode_test.sh  # the file decoder against the reference flac (needs flac)
+```
+
+Report problems in [ETA's issues](https://github.com/etaaudio/ETA/issues). The code is under the [MIT licence](LICENSE), the specification under its [own terms](docs/LICENSE-SPEC).

@@ -1,0 +1,63 @@
+name: CI
+
+# Docs-only changes do not run it; docs/SPEC.md does (test_proto checks the code against it).
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", "!docs/SPEC.md"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", "!docs/SPEC.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y clang flac
+      # clang: with gcc, the timeline test took 6 min on arm64. compiler-rt: arm64's libgcc lacks __muloti4.
+      - name: Unit tests (ASan, UBSan, TSan)
+        run: CC="clang --rtlib=compiler-rt --unwindlib=libgcc" sh tests/run.sh
+      - name: Decoder against the reference flac
+        run: sh tests/decode_test.sh
+
+  macos:
+    name: macOS
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - run: sh tests/run.sh
+      - run: brew install flac && sh tests/decode_test.sh
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: Unit tests (portable suites)
+        run: |
+          for t in proto:eta_proto timeline:eta_timeline clock:eta_clock format:eta_proto,eta_format \
+                   testsignal:eta_proto,eta_format,eta_testsignal histo:eta_histo; do
+            n=${t%%:*}; srcs=$(echo ${t#*:} | tr , '\n' | sed 's|^|common/|; s|$|.c|' | tr '\n' ' ')
+            gcc -std=c11 -Wall -Wextra -Werror -O2 -Icommon $srcs tests/test_$n.c -o test_$n.exe -lm
+            ./test_$n.exe
+          done
