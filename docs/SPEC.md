@@ -15,6 +15,7 @@
 *   **Revision 1.11 (2026-12-22):** a sender follows a receiver that was set up again and has a new DEVICE_ID, when the same NAME answers at the same address (Section 11.1). Nothing on the wire changes.
 *   **Revision 1.12 (2026-12-23):** buffer levels under 10 ms. CAPS carries BUFFER_US (tag `0x25`): the level and the smallest the receiver can do, in µs; SET may ask for one. Beside a level under 10 ms, BUFFER_MS says 10, which is what an earlier sender then holds. The smallest is what the receiver can play from, not a promise that a given sender and network keep it filled. The cycle may also be 125 µs (OPEN CYCLE_US): a receiver that doesn't take it answers as for revision 1.6. A receiver MAY pair every sender that says HELLO, up to its limit (Section 11.3); eta-rx does unless `pair_all = off`.
 *   **Revision 1.14 (2026-12-24):** a sender switches by itself to another receiver when its own is gone (Section 11.5). Nothing on the wire changes.
+*   **Revision 1.16 (draft):** receivers that are turned on join the music that plays (Section 11.8); a follower's output starts on TARGET_LAG with its DAC queue counted once (Section 10.3). No new packets.
 *   **Revision 1.15 (2026-12-24):** a sender switches within seconds to a receiver turned on after its own went (Section 11.5), switches off a group member that stopped answering (Section 11.6), and tries the default settings when the first stream to a new receiver fails (Section 11.7). Nothing on the wire changes.
 *   **License:** CC BY 4.0 (see `docs/LICENSE-SPEC`)
 *   **Design document:** `docs/designs/eta_design.md` (revision 3). Where the two disagree on wire behavior, this document wins.
@@ -454,6 +455,7 @@ A group's receivers each follow their own DAC, and a sender's rate can follow on
 *   **Why it syncs:** the sender sends each member's cycle-start packet of a cycle together (Section 11.4), all carrying the same audio. Two receivers whose lags are equal play that audio at the same instant, to within the difference in the packets' network delay.
 *   **SYNC:** about every 100 ms, the sender sends each follower SYNC with the leader's latest SYNC_LAG as TARGET_LAG, if it has one from the last 500 ms. It sends none to the leader.
 *   **Follower:** a receiver that gets SYNC for its current stream, from the sender of that stream, holds its lag at TARGET_LAG:
+    *   output that starts while it follows starts once TARGET_LAG (less its DAC latency) of audio is ahead of the play position. What it queues to the DAC is part of that audio, not extra.
     *   when its lag is more than ¾ of a frame above the target, it drops one frame from the audio it writes; when more than ¾ of a frame below, it plays one frame twice. At most one slip per cycle, none until it has 0.5 s of samples. This is the only time a receiver plays a frame other than once, and only followers do it; a slip MUST touch one frame and MUST NOT resample.
     *   **DoP:** while the stream carries DoP (the top byte of each sample alternating `0x05` and `0xFA`), a slip MUST drop or repeat two consecutive frames instead, so the markers keep alternating, and the thresholds become 1¾ frames.
     *   when the error exceeds 2 ms (a start, or a step in the network), it stops output and starts again as Section 8.1 says, but at the level that gives TARGET_LAG instead of BUFFER_MS, dropping any extra audio.
@@ -543,6 +545,21 @@ The first stream after pairing with a receiver, or after switching to it, fails 
 
 *   The sender then SHOULD try once more with a 20 ms buffer (SET, Section 7.4; the receiver's smallest if that is larger) and a 500 µs cycle. If that plays for 5 s it keeps and saves them, and tells the user. If not, it puts back both of the user's settings, tells the user, and doesn't try again for this pairing.
 *   **Never:** for BUSY, NOT_PAIRED, or a receiver without a DAC, which it tells the user instead; in a group; for a receiver whose first stream played; after the user picks a buffer or cycle themself.
+
+### 11.8 A receiver that is turned on joins the music (revision 1.16)
+
+While it plays, a sender SHOULD let other receivers join by themselves. It sends a HELLO to everyone every 5 s for this. The running streams go on: the newcomer gets its own OPEN and enters at the present position (Section 11.4).
+
+*   **Who joins:** a receiver that answers with a DEVICE_ID, on a cable, or on Wi-Fi when this sender played to it before; at most eight in all. How long it has been on doesn't matter.
+*   **Who doesn't:** one that plays for another sender, or did within the last 60 s; one that answers NOT_PAIRED; one that lacks the format and rate now playing (the sender SHOULD say so, and never lowers the quality for it); any, when the leader reports no SYNC_LAG, since nobody can follow it (Section 10.3).
+*   **Never a takeover:** OPEN to a receiver that joins by itself leaves out TAKEOVER. On BUSY or TAKEN_OVER the sender lets it go.
+*   **Taken out by the user:** it stays out, also after a restart of either side, until the user chooses it again.
+*   **A newcomer that doesn't start,** or isn't within 1 ms of the leader for 5 s, or reports no SYNC_LAG, is switched off and shown as "couldn't stay in sync". The others play on.
+*   **A member that was in sync** and is off by more than 1 ms for 5 s gets a new stream. When one member loses its stream or its sync three times within 60 s, the group has failed: the newest member that plays goes on alone, the others are switched off, and the sender doesn't rebuild the group by itself.
+*   **Buffer:** the level is the largest any member asks for (Section 11.4), and at least 200 ms with a member on Wi-Fi. When it has to grow by more than 50 ms during a stream, the sender moves the positions of the next AUDIO ahead by the difference: every receiver plays that much silence once. It first sends the followers the leader's coming lag in SYNC, and keeps to it for 5 s or until the leader runs dry, as the leader's reported lag follows slowly. The level doesn't shrink before the stream ends. Not during DoP, which the silence would break.
+*   **Afterwards:** a receiver that joined by itself isn't one the user chose: it doesn't limit the formats offered, and it isn't stored unless no other is left.
+*   **Off:** the same switch as Section 11.5.
+*   **Known limits:** the 1 ms, 5 s and 200 ms are first values, to be measured. A receiver on Wi-Fi behind a router can look like one on a cable. One with pairing turned off that already knows this sender can't be told apart, and joins.
 
 ## 12. State machines
 
