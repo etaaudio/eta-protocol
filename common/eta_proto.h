@@ -80,6 +80,7 @@ enum {
     ETA_TAG_WAITING           = 0x22,   /* revision 1.8: in CAPS, a sender waiting to pair: DEVICE_ID (16), name length (1), name */
     ETA_TAG_SYNC_LAG          = 0x23,   /* revision 1.9: in STATUS, lag ns (signed 4) then slips (4) (SPEC 10.3) */
     ETA_TAG_BUFFER_US         = 0x25,   /* revision 1.12: the buffer level, us (4); in CAPS then the smallest it can do (4) */
+    ETA_TAG_BLOCK_US          = 0x26,   /* revision 1.13: the USB block, us (4); in CAPS then the one asked for (4), 0 = automatic */
     ETA_TAG_TARGET_LAG        = 0x24,   /* revision 1.9: in SYNC, the lag to hold, ns (signed 4) */
 };
 
@@ -188,6 +189,9 @@ uint32_t eta_buffer_parse(const char *ms);
 uint32_t eta_buffer_caps(const uint8_t *ms, uint8_t ms_len, const uint8_t *us, uint8_t us_len, uint32_t *smallest);
 /* One SET entry for a level: BUFFER_MS from 10 ms up, which every receiver with SET knows, else BUFFER_US. */
 size_t eta_buffer_set(uint32_t us, uint8_t val[4], uint8_t *tag);
+/* A USB block (revision 1.13) as people type it, "0.125" to "2" ms or "auto": us, 0 = automatic; -1 if it isn't one. */
+int eta_block_parse(const char *ms);
+int eta_block_ok(uint32_t us);   /* 125, 250, 500, 1000 or 2000 */
 int eta_tlv_index_build(const uint8_t *buf, size_t len, eta_tlv_index *t);
 
 /* A list tag (VERSIONS, FORMATS) joined across repeats into out. Returns the
