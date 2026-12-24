@@ -15,6 +15,8 @@
 *   **Revision 1.11 (2026-12-22):** a sender follows a receiver that was set up again and has a new DEVICE_ID, when the same NAME answers at the same address (Section 11.1). Nothing on the wire changes.
 *   **Revision 1.12 (2026-12-23):** buffer levels under 10 ms. CAPS carries BUFFER_US (tag `0x25`): the level and the smallest the receiver can do, in µs; SET may ask for one. Beside a level under 10 ms, BUFFER_MS says 10, which is what an earlier sender then holds. The smallest is what the receiver can play from, not a promise that a given sender and network keep it filled. The cycle may also be 125 µs (OPEN CYCLE_US): a receiver that doesn't take it answers as for revision 1.6. A receiver MAY pair every sender that says HELLO, up to its limit (Section 11.3); eta-rx does unless `pair_all = off`.
 *   **Revision 1.13 (2026-12-23):** the USB block. A receiver that drives its USB DAC itself MAY say in CAPS, with BLOCK_US (tag `0x26`), how much sound it hands to the USB controller at a time, and SET may ask for another size or for automatic (Section 7.4). It is a setting for tests: it changes how the receiver works, not the sound, and an earlier sender or receiver ignores it.
+*   **Revision 1.14 (2026-12-24):** a sender switches by itself to another receiver when its own is gone (Section 11.5). Nothing on the wire changes.
+*   **Revision 1.15 (2026-12-24):** a sender switches within seconds to a receiver turned on after its own went (Section 11.5), switches off a group member that stopped answering (Section 11.6), and tries the default settings when the first stream to a new receiver fails (Section 11.7). Nothing on the wire changes.
 *   **License:** CC BY 4.0 (see `docs/LICENSE-SPEC`)
 *   **Design document:** `docs/designs/eta_design.md` (revision 3). Where the two disagree on wire behavior, this document wins.
 
@@ -485,7 +487,7 @@ A group's receivers each follow their own DAC, and a sender's rate can follow on
 *   **What pairing stores:** the peer's DEVICE_ID if it sent one, else its address (as in revision 1.2). It also stores the peer's last address and binding, to send to.
 *   **Recognising a peer:** a HELLO (at a receiver) or CAPS (at a sender) whose DEVICE_ID matches a paired peer comes from that peer, whatever its source address, interface or binding.
 *   **Moving:** when that address or binding differs from the stored one, the device updates the stored address, answers there, and from then on accepts the peer's other messages only at the new address (Section 2.5). A receiver streaming to that peer ends the old stream as if T_IDLE had expired; the sender opens a new one on the new path with a new generation. Moving is how a sender that changed interface (by user choice or failover) keeps its pairing.
-*   **A receiver set up again (revision 1.11):** a CAPS from the paired receiver's address and binding with another DEVICE_ID. If its NAME is the paired receiver's, a sender SHOULD store the new DEVICE_ID and go on: the receiver was reinstalled or lost its state. Otherwise it is another device: the sender MUST NOT take it for the paired one, and SHOULD tell the user.
+*   **A receiver set up again (revision 1.11):** a CAPS from the paired receiver's address and binding with another DEVICE_ID. If its NAME is the paired receiver's, a sender SHOULD store the new DEVICE_ID and go on: the receiver was reinstalled or lost its state. Otherwise it is another device: the sender MUST NOT take it for the paired one; Section 11.5 says when it switches to it.
 *   **Messages without DEVICE_ID** (from revision 1.2 peers) are matched by address only and never move a peer.
 
 ### 11.2 Paths and failover (optional)
@@ -512,6 +514,36 @@ A group's receivers each follow their own DAC, and a sender's rate can follow on
 *   **Each cycle:** the sender sends every member the same frames, splitting them into each member's packets, and interleaves the members' packets (the first of each, then the second of each, …), turning the order every cycle, so no member's cycle-start packet always goes last.
 *   **Leader:** the first member in the user's order that is streaming. The sender's clock follows it alone (Section 10.2) and aims for the largest BUFFER_MS of the members. When it leaves, the next takes over.
 *   **Receivers before 1.9** play the stream unsynced (they drop SYNC). A sender SHOULD show which members report SYNC_LAG and, for the followers, their lag minus the leader's.
+
+### 11.5 A new receiver in place of one that is gone (revision 1.14)
+
+A sender with one receiver, in DISCOVERING or FAULT (so never during a stream), or since revision 1.15 with a group none of whose members answers, SHOULD pair with another one by itself, as follows. Only a CAPS with a DEVICE_ID counts as an answer.
+
+*   **At the same address:** another DEVICE_ID answers at the paired receiver's address (a new card in the same computer). The sender switches at once, on any interface: the old one can't answer beside it. Not for a group.
+*   **Turned on since:** a receiver that first answered 3 s or more after the paired one went silent (7 s on Wi-Fi, which is asked later) was turned on after it, so the user means that one. The sender switches once it has answered for 3 s with the paired one still silent: a sender whose own cable comes back hears both. Of several, the one that began to answer last.
+*   **On all along:** otherwise the paired one may only be restarting. The sender switches after 60 s of silence.
+*   **Which one,** when that doesn't settle it (several were on all along, or began to answer the same HELLO): the one this sender played to last. If it played to none of them, the user chooses.
+*   **Asking:** a sender in FAULT, which says HELLO to its receiver alone, asks everyone from the second round, and on Wi-Fi from about the fifth. It SHOULD remember at least the last 16 receivers it played to.
+*   **Never:** when nobody answers (more likely the sender's own cable); while a member of the group answers; to a receiver on Wi-Fi only that this sender never played to; to one that is streaming from another sender; to one that answers NOT_PAIRED, so pairing everyone turned off at a receiver (Section 11.3) also keeps senders from switching to it.
+*   **What the computer plays doesn't matter:** an application that goes on playing while its receiver is gone doesn't hold the switch back, and its sound goes on at the new receiver. The sender applies the volume before sending, so it stays the same number; how loud that is depends on the new amplifier.
+*   **Afterwards:** the new receiver is the paired one, also after a restart and when the old one returns. The sender SHOULD tell the user which receiver it left and which it plays to now.
+*   **Known limits:** a receiver switched off for a minute loses its sender to another one that is on, even in another room. After a power cut the receiver that starts first gets the sender. A receiver that restarts while another is turned on loses it too. Choosing the receiver again brings the sender back.
+
+### 11.6 A receiver that doesn't answer is switched off (revision 1.15)
+
+"Not answering" is DISCOVERING or FAULT.
+
+*   **In a group:** a member that hasn't answered for 60 s, while another member did, leaves the group, also for the next start. The others play on: their streams aren't stopped or opened again for it. A member back before that joins the running stream (Section 11.4). When no member answers, all stay (more likely the sender's own cable), unless Section 11.5 applies.
+*   **Choosing another receiver** while a chosen one hasn't answered for 3 s puts the new one in its place, instead of making a group with it.
+*   **Shown:** the sender SHOULD list the receiver as off and "not answering" for 10 minutes, or until it answers a HELLO (sent to everyone every 5 s meanwhile). It is then available again, and stays off until the user chooses it.
+*   A sender told on its command line which receivers to play to keeps them.
+
+### 11.7 The default settings when a first stream fails (revision 1.15)
+
+The first stream after pairing with a receiver, or after switching to it, fails when OPEN gets no answer or an error that points at the settings, or when the receiver's output doesn't run 5 s after OPEN_OK.
+
+*   The sender then SHOULD try once more with a 20 ms buffer (SET, Section 7.4; the receiver's smallest if that is larger) and a 500 µs cycle. If that plays for 5 s it keeps and saves them, and tells the user. If not, it puts back both of the user's settings, tells the user, and doesn't try again for this pairing.
+*   **Never:** for BUSY, NOT_PAIRED, or a receiver without a DAC, which it tells the user instead; in a group; for a receiver whose first stream played; after the user picks a buffer or cycle themself.
 
 ## 12. State machines
 
@@ -543,6 +575,7 @@ Timers are in Section 12.3. Any event not listed in a state is ignored. Ignored 
 | CLOSING | T_CLOSE expired | resend CLOSE | CLOSING |
 | READY, PROBING, OPENING, STREAMING, CLOSING | T_STATUS expired (armed) | stop cycle; hold rate offset | FAULT |
 | FAULT | timer T_HELLO | send HELLO to the paired peer, unicast | FAULT |
+| DISCOVERING, FAULT | another receiver takes the paired one's place (Section 11.5) | pair with it; tell the user | DISCOVERING |
 | FAULT | STATUS or CAPS from paired peer | re-arm T_STATUS | READY |
 | any but DISCOVERING | CAPS or STATUS with a new epoch | forget `max_packet` and version; treat as CAPS in DISCOVERING | READY |
 | any | CAPS with changed FORMATS | update formats; if streaming and the current pair is gone, stop cycle | READY |
