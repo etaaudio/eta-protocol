@@ -14,6 +14,7 @@
 *   **Revision 1.10 (2026-12-15):** several DACs on one receiver (Section 10.1). A receiver MAY play a stream to up to 4 playback devices at once; the first leads, and every STATUS value comes from it. OUTPUTS flags gain bit 1 (the leader), and SET MAY carry OUTPUT_ID up to 4 times, in order, the first to lead (Section 7.4). A receiver before 1.10 uses the last OUTPUT_ID and plays that device alone; a sender before 1.10 sees several devices marked in use.
 *   **Revision 1.11 (2026-12-22):** a sender follows a receiver that was set up again and has a new DEVICE_ID, when the same NAME answers at the same address (Section 11.1). Nothing on the wire changes.
 *   **Revision 1.12 (2026-12-23):** buffer levels under 10 ms. CAPS carries BUFFER_US (tag `0x25`): the level and the smallest the receiver can do, in µs; SET may ask for one. Beside a level under 10 ms, BUFFER_MS says 10, which is what an earlier sender then holds. The smallest is what the receiver can play from, not a promise that a given sender and network keep it filled. The cycle may also be 125 µs (OPEN CYCLE_US): a receiver that doesn't take it answers as for revision 1.6. A receiver MAY pair every sender that says HELLO, up to its limit (Section 11.3); eta-rx does unless `pair_all = off`.
+*   **Revision 1.14 (2026-12-24):** a sender switches by itself to another receiver when its own is gone (Section 11.5). Nothing on the wire changes.
 *   **License:** CC BY 4.0 (see `docs/LICENSE-SPEC`)
 *   **Design document:** `docs/designs/eta_design.md` (revision 3). Where the two disagree on wire behavior, this document wins.
 
@@ -482,7 +483,7 @@ A group's receivers each follow their own DAC, and a sender's rate can follow on
 *   **What pairing stores:** the peer's DEVICE_ID if it sent one, else its address (as in revision 1.2). It also stores the peer's last address and binding, to send to.
 *   **Recognising a peer:** a HELLO (at a receiver) or CAPS (at a sender) whose DEVICE_ID matches a paired peer comes from that peer, whatever its source address, interface or binding.
 *   **Moving:** when that address or binding differs from the stored one, the device updates the stored address, answers there, and from then on accepts the peer's other messages only at the new address (Section 2.5). A receiver streaming to that peer ends the old stream as if T_IDLE had expired; the sender opens a new one on the new path with a new generation. Moving is how a sender that changed interface (by user choice or failover) keeps its pairing.
-*   **A receiver set up again (revision 1.11):** a CAPS from the paired receiver's address and binding with another DEVICE_ID. If its NAME is the paired receiver's, a sender SHOULD store the new DEVICE_ID and go on: the receiver was reinstalled or lost its state. Otherwise it is another device: the sender MUST NOT take it for the paired one, and SHOULD tell the user.
+*   **A receiver set up again (revision 1.11):** a CAPS from the paired receiver's address and binding with another DEVICE_ID. If its NAME is the paired receiver's, a sender SHOULD store the new DEVICE_ID and go on: the receiver was reinstalled or lost its state. Otherwise it is another device: the sender MUST NOT take it for the paired one; Section 11.5 says when it switches to it.
 *   **Messages without DEVICE_ID** (from revision 1.2 peers) are matched by address only and never move a peer.
 
 ### 11.2 Paths and failover (optional)
@@ -509,6 +510,16 @@ A group's receivers each follow their own DAC, and a sender's rate can follow on
 *   **Each cycle:** the sender sends every member the same frames, splitting them into each member's packets, and interleaves the members' packets (the first of each, then the second of each, …), turning the order every cycle, so no member's cycle-start packet always goes last.
 *   **Leader:** the first member in the user's order that is streaming. The sender's clock follows it alone (Section 10.2) and aims for the largest BUFFER_MS of the members. When it leaves, the next takes over.
 *   **Receivers before 1.9** play the stream unsynced (they drop SYNC). A sender SHOULD show which members report SYNC_LAG and, for the followers, their lag minus the leader's.
+
+### 11.5 A new receiver in place of one that is gone (revision 1.14)
+
+A sender with one receiver, in DISCOVERING or FAULT (so never during a stream), SHOULD pair with another one by itself, as follows. Only a CAPS with a DEVICE_ID counts as an answer.
+
+*   **At the same address:** another DEVICE_ID answers at the paired receiver's address (a new card in the same computer). The sender switches at once, on any interface: the old one can't answer beside it.
+*   **At another address:** the sender switches once exactly one other receiver has answered every HELLO round for 50 s while the paired one answered none, it is on a wired interface, and it isn't streaming from another sender. A sender in FAULT, which says HELLO to its receiver alone, starts asking everyone after 10 s. A receiver that restarts is normally back before that; the sender then stays with it.
+*   **Never:** with two or more others (the user chooses); when nobody answers (more likely the sender's own cable); in a group (Section 11.4); to a receiver that answers NOT_PAIRED, so pairing everyone turned off at a receiver (Section 11.3) also keeps senders from switching to it.
+*   **Afterwards:** the new receiver is the paired one, also after a restart and when the old one returns. The sender SHOULD tell the user which receiver it left and which it plays to now.
+*   **A receiver switched off for more than about a minute** loses an idle sender to the only other wired receiver, if there is one, even in another room. Choosing the receiver again brings the sender back.
 
 ## 12. State machines
 
@@ -540,6 +551,7 @@ Timers are in Section 12.3. Any event not listed in a state is ignored. Ignored 
 | CLOSING | T_CLOSE expired | resend CLOSE | CLOSING |
 | READY, PROBING, OPENING, STREAMING, CLOSING | T_STATUS expired (armed) | stop cycle; hold rate offset | FAULT |
 | FAULT | timer T_HELLO | send HELLO to the paired peer, unicast | FAULT |
+| DISCOVERING, FAULT | another receiver takes the paired one's place (Section 11.5) | pair with it; tell the user | DISCOVERING |
 | FAULT | STATUS or CAPS from paired peer | re-arm T_STATUS | READY |
 | any but DISCOVERING | CAPS or STATUS with a new epoch | forget `max_packet` and version; treat as CAPS in DISCOVERING | READY |
 | any | CAPS with changed FORMATS | update formats; if streaming and the current pair is gone, stop cycle | READY |
