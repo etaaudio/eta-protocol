@@ -15,7 +15,7 @@
 *   **Revision 1.11 (2026-12-22):** a sender follows a receiver that was set up again and has a new DEVICE_ID, when the same NAME answers at the same address (Section 11.1). Nothing on the wire changes.
 *   **Revision 1.12 (2026-12-23):** buffer levels under 10 ms. CAPS carries BUFFER_US (tag `0x25`): the level and the smallest the receiver can do, in µs; SET may ask for one. Beside a level under 10 ms, BUFFER_MS says 10, which is what an earlier sender then holds. The smallest is what the receiver can play from, not a promise that a given sender and network keep it filled. The cycle may also be 125 µs (OPEN CYCLE_US): a receiver that doesn't take it answers as for revision 1.6. A receiver MAY pair every sender that says HELLO, up to its limit (Section 11.3); eta-rx does unless `pair_all = off`.
 *   **Revision 1.14 (2026-12-24):** a sender switches by itself to another receiver when its own is gone (Section 11.5). Nothing on the wire changes.
-*   **Revision 1.15 (2026-12-24):** a sender switches off a group member that stopped answering (Section 11.6), and tries the default settings when the first stream to a new receiver fails (Section 11.7). Nothing on the wire changes.
+*   **Revision 1.15 (2026-12-24):** a sender switches within seconds to a receiver turned on after its own went (Section 11.5), switches off a group member that stopped answering (Section 11.6), and tries the default settings when the first stream to a new receiver fails (Section 11.7). Nothing on the wire changes.
 *   **License:** CC BY 4.0 (see `docs/LICENSE-SPEC`)
 *   **Design document:** `docs/designs/eta_design.md` (revision 3). Where the two disagree on wire behavior, this document wins.
 
@@ -517,10 +517,14 @@ A group's receivers each follow their own DAC, and a sender's rate can follow on
 A sender with one receiver, in DISCOVERING or FAULT (so never during a stream), or since revision 1.15 with a group none of whose members answers, SHOULD pair with another one by itself, as follows. Only a CAPS with a DEVICE_ID counts as an answer.
 
 *   **At the same address:** another DEVICE_ID answers at the paired receiver's address (a new card in the same computer). The sender switches at once, on any interface: the old one can't answer beside it. Not for a group.
-*   **At another address:** the sender switches once exactly one other receiver has answered every HELLO round for 50 s while the paired one answered none, it is on a wired interface, and it isn't streaming from another sender. A sender in FAULT, which says HELLO to its receiver alone, starts asking everyone after 10 s. A receiver that restarts is normally back before that; the sender then stays with it.
-*   **Never:** with two or more others (the user chooses); when nobody answers (more likely the sender's own cable); while a member of the group answers; to a receiver that answers NOT_PAIRED, so pairing everyone turned off at a receiver (Section 11.3) also keeps senders from switching to it.
+*   **Turned on since:** a receiver that first answered 3 s or more after the paired one went silent (7 s on Wi-Fi, which is asked later) was turned on after it, so the user means that one. The sender switches once it has answered for 3 s with the paired one still silent: a sender whose own cable comes back hears both. Of several, the one that began to answer last.
+*   **On all along:** otherwise the paired one may only be restarting. The sender switches after 60 s of silence.
+*   **Which one,** when that doesn't settle it (several were on all along, or began to answer the same HELLO): the one this sender played to last. If it played to none of them, the user chooses.
+*   **Asking:** a sender in FAULT, which says HELLO to its receiver alone, asks everyone from the second round, and on Wi-Fi from about the fifth. It SHOULD remember at least the last 16 receivers it played to.
+*   **Never:** when nobody answers (more likely the sender's own cable); while a member of the group answers; to a receiver on Wi-Fi only that this sender never played to; to one that is streaming from another sender; to one that answers NOT_PAIRED, so pairing everyone turned off at a receiver (Section 11.3) also keeps senders from switching to it.
+*   **What the computer plays doesn't matter:** an application that goes on playing while its receiver is gone doesn't hold the switch back, and its sound goes on at the new receiver. The sender applies the volume before sending, so it stays the same number; how loud that is depends on the new amplifier.
 *   **Afterwards:** the new receiver is the paired one, also after a restart and when the old one returns. The sender SHOULD tell the user which receiver it left and which it plays to now.
-*   **A receiver switched off for more than about a minute** loses an idle sender to the only other wired receiver, if there is one, even in another room. Choosing the receiver again brings the sender back.
+*   **Known limits:** a receiver switched off for a minute loses its sender to another one that is on, even in another room. After a power cut the receiver that starts first gets the sender. A receiver that restarts while another is turned on loses it too. Choosing the receiver again brings the sender back.
 
 ### 11.6 A receiver that doesn't answer is switched off (revision 1.15)
 
