@@ -240,14 +240,14 @@ uint32_t eta_buffer_caps(const uint8_t *ms, uint8_t ms_len, const uint8_t *us, u
     return (v ? v : 50) * 1000;   /* the default without BUFFER_MS */
 }
 
-int eta_block_ok(uint32_t us) { return us >= 125 && us <= 2000 && us % 125 == 0 && !(us / 125 & (us / 125 - 1)); }
+int eta_block_ok(uint32_t us) { return us == 5000 || us == 10000 || (us >= 125 && us <= 2000 && us % 125 == 0 && !(us / 125 & (us / 125 - 1))); }
 
 int eta_block_parse(const char *ms)
 {
     if (!strcmp(ms, "auto")) return 0;
     char *e;
     double v = strtod(ms, &e) * 1000;
-    if (e == ms || *e || !(v >= 125 && v <= 2000) || v != (uint32_t)v || !eta_block_ok((uint32_t)v)) return -1;
+    if (e == ms || *e || !(v >= 125 && v <= 10000) || v != (uint32_t)v || !eta_block_ok((uint32_t)v)) return -1;
     return (int)v;
 }
 
