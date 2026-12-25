@@ -10,6 +10,7 @@ static int check_common(const uint8_t *buf, size_t len)
     switch (buf[3]) {
     case ETA_T_AUDIO: case ETA_T_HELLO: case ETA_T_CAPS: case ETA_T_OPEN:
     case ETA_T_OPEN_OK: case ETA_T_CLOSE: case ETA_T_PROBE: case ETA_T_PROBE_OK: case ETA_T_SET: case ETA_T_SYNC:
+    case ETA_T_UPDATE: case ETA_T_UPDATE_STATE:
     case ETA_T_STATUS: case ETA_T_ERROR:
         return 0;
     default:                       /* 0x00 reserved, NACK not used in v1 */
@@ -237,6 +238,17 @@ uint32_t eta_buffer_caps(const uint8_t *ms, uint8_t ms_len, const uint8_t *us, u
     }
     uint32_t v = ms && ms_len == 2 ? eta_get16(ms) : 0;
     return (v ? v : 50) * 1000;   /* the default without BUFFER_MS */
+}
+
+int eta_block_ok(uint32_t us) { return us == 5000 || us == 10000 || (us >= 125 && us <= 2000 && us % 125 == 0 && !(us / 125 & (us / 125 - 1))); }
+
+int eta_block_parse(const char *ms)
+{
+    if (!strcmp(ms, "auto")) return 0;
+    char *e;
+    double v = strtod(ms, &e) * 1000;
+    if (e == ms || *e || !(v >= 125 && v <= 10000) || v != (uint32_t)v || !eta_block_ok((uint32_t)v)) return -1;
+    return (int)v;
 }
 
 size_t eta_buffer_set(uint32_t us, uint8_t val[4], uint8_t *tag)

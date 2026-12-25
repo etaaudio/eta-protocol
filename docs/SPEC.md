@@ -14,9 +14,12 @@
 *   **Revision 1.10 (2026-12-15):** several DACs on one receiver (Section 10.1). A receiver MAY play a stream to up to 4 playback devices at once; the first leads, and every STATUS value comes from it. OUTPUTS flags gain bit 1 (the leader), and SET MAY carry OUTPUT_ID up to 4 times, in order, the first to lead (Section 7.4). A receiver before 1.10 uses the last OUTPUT_ID and plays that device alone; a sender before 1.10 sees several devices marked in use.
 *   **Revision 1.11 (2026-12-22):** a sender follows a receiver that was set up again and has a new DEVICE_ID, when the same NAME answers at the same address (Section 11.1). Nothing on the wire changes.
 *   **Revision 1.12 (2026-12-23):** buffer levels under 10 ms. CAPS carries BUFFER_US (tag `0x25`): the level and the smallest the receiver can do, in µs; SET may ask for one. Beside a level under 10 ms, BUFFER_MS says 10, which is what an earlier sender then holds. The smallest is what the receiver can play from, not a promise that a given sender and network keep it filled. The cycle may also be 125 µs (OPEN CYCLE_US): a receiver that doesn't take it answers as for revision 1.6. A receiver MAY pair every sender that says HELLO, up to its limit (Section 11.3); eta-rx does unless `pair_all = off`.
+*   **Revision 1.13 (2026-12-23):** the USB block. A receiver that drives its USB DAC itself MAY say in CAPS, with BLOCK_US (tag `0x26`), how much sound it hands to the USB controller at a time, and SET may ask for another size or for automatic (Section 7.4). It is a setting for tests: it changes how the receiver works, not the sound, and an earlier sender or receiver ignores it.
 *   **Revision 1.14 (2026-12-24):** a sender switches by itself to another receiver when its own is gone (Section 11.5). Nothing on the wire changes.
 *   **Revision 1.16 (draft):** receivers that are turned on join the music that plays (Section 11.8); a follower's output starts on TARGET_LAG with its DAC queue counted once (Section 10.3). No new packets.
 *   **Revision 1.15 (2026-12-24):** a sender switches within seconds to a receiver turned on after its own went (Section 11.5), switches off a group member that stopped answering (Section 11.6), and tries the default settings when the first stream to a new receiver fails (Section 11.7). Nothing on the wire changes.
+*   **Revision 1.17 (2026-12-24):** a sender can send a receiver a signed update file (Section 7.5): the messages UPDATE (type `0x19`) and UPDATE_STATE (`0x1A`), tags `0x27`–`0x2C`, and SYSTEM in CAPS. Optional for both sides; without SYSTEM nothing changes. A receiver before 1.17 drops UPDATE as an unknown type. Revision 1.16 is set aside for a change not merged yet.
+*   **Revision 1.18 (2026-12-25):** USB blocks of 5 and 10 ms. A receiver that takes blocks over 2 ms says the largest in CAPS, with BLOCK_MAX_US (tag `0x2D`); 5000 and 10000 µs, up to that, are then values of BLOCK_US too (Section 7.4). An earlier sender ignores it, and an earlier receiver is never asked.
 *   **License:** CC BY 4.0 (see `docs/LICENSE-SPEC`)
 *   **Design document:** `docs/designs/eta_design.md` (revision 3). Where the two disagree on wire behavior, this document wins.
 
@@ -274,6 +277,14 @@ Other codes are reserved. A receiver MUST reject an OPEN with an unknown format 
 | `0x23` | SYNC_LAG | 8 bytes: the receiver's lag in ns (signed, 4 bytes), then slips since OPEN (4 bytes) (Section 10.3) | single |
 | `0x24` | TARGET_LAG | 4 bytes: in SYNC, the lag in ns a follower holds (signed; 1 to 1,000,000,000) (Section 10.3) | single |
 | `0x25` | BUFFER_US | revision 1.12. In CAPS 8 bytes: the buffer level, then the smallest the receiver can do; in SET 4 bytes: the level. µs, 250–500,000 | single |
+| `0x26` | BLOCK_US | revision 1.13. In CAPS 8 bytes: the USB block in use, then the one asked for (0 = automatic); in SET 4 bytes: the block, 0 = automatic. µs: 125, 250, 500, 1000 or 2000; from revision 1.18 also 5000 and 10000 | single |
+| `0x27` | SYSTEM | revision 1.17. UTF-8: the system the receiver runs, a space and its version: `beta-os 1.2.0` | single |
+| `0x28` | UPDATE_STEP | 1 byte: 1 = begin, 2 = piece, 3 = end, 4 = keep | single |
+| `0x29` | UPDATE_HEADER | 180 bytes: the header of the update file | single |
+| `0x2A` | UPDATE_PLACE | 4 bytes: a place in the system file, in bytes from its start | single |
+| `0x2B` | UPDATE_DATA | bytes of the system file | list |
+| `0x2C` | UPDATE_RESULT | 2 bytes: state, then the reason (0 unless refused) | single |
+| `0x2D` | BLOCK_MAX_US | revision 1.18. In CAPS, 4 bytes: the largest USB block the receiver takes, µs. Without it 2000 | single |
 
 ## 7. Messages
 
@@ -291,6 +302,8 @@ Other codes are reserved. A receiver MUST reject an OPEN with an unknown format 
 | `0x16` | PROBE_OK | receiver → sender | unicast |
 | `0x17` | SET | sender → receiver | unicast |
 | `0x18` | SYNC | sender → receiver (revision 1.9) | unicast |
+| `0x19` | UPDATE | sender → receiver (revision 1.17) | unicast |
+| `0x1A` | UPDATE_STATE | receiver → sender (revision 1.17) | unicast |
 | `0x20` | STATUS | receiver → sender | unicast |
 | `0x21` | NACK | reserved for retransmission; MUST NOT be sent in version 1 | — |
 | `0x7F` | ERROR | either | unicast |
@@ -300,9 +313,11 @@ Other codes are reserved. A receiver MUST reject an OPEN with an unknown format 
 | Message | Required | Optional |
 |---|---|---|
 | HELLO | VERSIONS | NAME, DEVICE_ID, HOST_ID |
-| CAPS | VERSIONS (the one chosen version), NAME, FORMATS, MAX_PACKET, STATE | DAC_NAME, DEVICE_ID, BUFFER_MS, BUFFER_US, OUTPUTS, WAITING |
-| SET | at least one of BUFFER_MS, BUFFER_US, OUTPUT_ID, PAIR_ID | — |
+| CAPS | VERSIONS (the one chosen version), NAME, FORMATS, MAX_PACKET, STATE | DAC_NAME, DEVICE_ID, BUFFER_MS, BUFFER_US, OUTPUTS, WAITING, BLOCK_US, BLOCK_MAX_US, SYSTEM |
+| SET | at least one of BUFFER_MS, BUFFER_US, OUTPUT_ID, PAIR_ID, BLOCK_US | — |
 | SYNC | GENERATION, TARGET_LAG | — |
+| UPDATE | UPDATE_STEP; begin and end: UPDATE_HEADER; piece: UPDATE_PLACE, UPDATE_DATA; keep: SYSTEM | — |
+| UPDATE_STATE | UPDATE_RESULT; while receiving: UPDATE_PLACE | — |
 | OPEN | GENERATION, FORMAT, RATE, MAX_PACKET, PACKETS_PER_CYCLE, CYCLE_US | TAKEOVER |
 | OPEN_OK | GENERATION | ALSA_BUFFER, ALSA_PERIOD |
 | CLOSE | GENERATION | — |
@@ -347,8 +362,35 @@ Other codes are reserved. A receiver MUST reject an OPEN with an unknown format 
 *   **PAIR_ID:** the receiver pairs the waiting sender with that DEVICE_ID (Section 11.3).
 *   **OUTPUT_ID:** the receiver switches to that playback device (an id from its latest OUTPUTS): it stops a running stream, opens the device, and sends CAPS with the new formats.
 *   **Several OUTPUT_IDs (revision 1.10):** a receiver that plays several DACs (Section 10.1) takes up to 4, in order: the first leads. More than it supports, an unknown id or one listed twice gets ERROR `BAD_SETTING`. A receiver before 1.10 keeps only the last and plays that device alone (Appendix A.17).
+*   **BLOCK_US (revision 1.13):** the receiver hands sound to its USB controller in blocks of this size, or chooses it from its buffer level again (0). It ends a running stream, as for BUFFER_MS. A block of more than half the buffer level, or one the DAC can't take, gets ERROR `BAD_SETTING`; a later buffer level under two blocks makes it automatic again. It isn't kept over a restart. A sender MUST NOT send it to a receiver whose CAPS has no BLOCK_US. It MUST NOT ask for more than BLOCK_MAX_US, or 2000 without that.
 *   **Reply:** the new CAPS. A value it can't use gets ERROR `BAD_SETTING` and changes nothing.
 *   **Rate:** a sender SHOULD NOT send more than one SET per second.
+
+### 7.5 Updating a receiver (revision 1.17)
+
+Optional. A receiver that can be updated says which system it runs in CAPS (SYSTEM). A sender MUST NOT send UPDATE to a receiver without it; it tells the user to write the card by hand. The file, its header and the form of names and versions: [`update.md`](update.md).
+
+UPDATE_RESULT is a state and a reason:
+
+| State | | Reason (`ETA_UPD_E…`) | |
+|---|---|---|---|
+| 1 | receiving; UPDATE_PLACE is the next place wanted | 1 HEADER, 2 KEY, 3 SIGNATURE | not ours, or damaged |
+| 2 | writing and checking the card | 4 SYSTEM, 5 BOARD, 6 OLDER, 7 SIZE | not for this receiver |
+| 3 | written; the receiver restarts to try it | 8 DATA, 12 WRITE | the data or the card is bad |
+| 4 | kept | 9 TRIAL, 10 BUSY | not now |
+| 5 | refused, and why | 11 NOTBEGUN | nothing begun, or given up; nothing to keep |
+
+*   **Who:** a paired sender. UPDATE from anyone else MUST be ignored, without an answer.
+*   **One question, one answer:** every UPDATE gets one UPDATE_STATE, sent only to its sender. The sender waits for it before the next step, and repeats the step after 200 ms without one. After 10 s without any answer it tells the user.
+*   **Begin:** the receiver checks in this order, the cheap things first: itself on trial; a stream open, or another peer updating; the form of the header; the signature; system, board, version and size. It MUST NOT check more than one signature per second (BUSY). When it refuses a header for KEY, SIGNATURE, SYSTEM, BOARD, OLDER or SIZE, it keeps the header and gives the same answer to the same header without checking again. BUSY and TRIAL are for now only: they are not kept, and the sender may try again after 1 s. Nothing is stored before all of it passes.
+*   **Piece:** 1 to 1,275 bytes in UPDATE_DATA fields of up to 255, joined in order (`eta_tlv_join`), at most 1,302 bytes in all; less when MAX_PACKET is smaller. Only a piece at exactly the place wanted, that ends within the length in the header, is stored. Any other (repeated, early, overlapping, too long) is dropped whole. Both get the next place wanted, so the sender always goes on from the answer.
+*   **End:** only when the place wanted is the length, else the answer is "receiving". Then "writing" until the card is written and read back, and "written" or "refused". Repeating "end" asks again and starts nothing twice. After "written" the receiver goes on answering for 1 s, then restarts. When that answer is lost, the new version in CAPS says the same.
+*   **Carrying on:** "begin" with the same 180 bytes, from the same or another paired peer, gives the place wanted, not 0, as long as the receiver has the pieces: after a pause, a give-up or a restart of its program. Another header starts from 0. A stream opened after a give-up MAY free them.
+*   **One computer at a time:** from "begin" to "written", refused or given up, the update belongs to that peer, by DEVICE_ID, so also after it restarts or moves. Others get BUSY.
+*   **Giving up:** 10 s without a new piece while "receiving". A repeated or misplaced piece doesn't count; "begin" with the same header does. This clock doesn't run while "writing". A whole update may take 10 minutes from its first "begin"; carrying on with the same header doesn't start that again. After it the update is given up, its pieces are freed and music is allowed.
+*   **No music meanwhile:** OPEN gets ERROR `BUSY` (`0x0007`), also with TAKEOVER, which senders of any revision already handle. STATUS, HELLO and PROBE go on as always.
+*   **Keep:** SYSTEM names the version to keep. If it is the running one, the receiver makes it the usual one, if it isn't yet, and answers "kept", every time it is asked. Otherwise it refuses with NOTBEGUN and changes nothing.
+*   **The sender** MUST NOT switch to another receiver (Section 11.5) between "begin" and "kept". It sends "keep" once CAPS has the new SYSTEM and, if there was a DAC before, a DAC again.
 
 ## 8. Streams
 
@@ -634,6 +676,8 @@ Timers are in Section 12.3. Any event not listed in a state is ignored. Ignored 
 | T_CLOSE | sender | 200 ms | CLOSE retry until STATUS shows IDLE |
 | T_STATUS_TX | receiver | 100 ms ± 10 ms | STATUS interval |
 | T_IDLE | receiver | 2 s | No audio for this long while streaming ends the stream |
+| T_UPDATE | sender | 200 ms | UPDATE retry; after 10 s without an answer the user is told |
+| T_UPDATE_RX | receiver | 10 s / 10 min | Without a new piece, or in all: the update is given up |
 | — | receiver | 1 s | DAC retry interval in NO_DAC (informative) |
 
 ## 13. Conformance
@@ -654,6 +698,12 @@ An implementation states which levels it supports. A receiver that lists a pair 
 *   **Peer filtering:** after pairing, both sides MUST ignore packets from other addresses (MAC, or link-local IPv6 on the UDP binding), except as Section 12 says. Link-local scope keeps UDP packets on the local link.
 *   **Bounds checks:** implementations MUST check every length field against the bytes received before reading, and SHOULD fuzz their parsers.
 *   **Rate limit:** an implementation MUST NOT send more than one ERROR per second to the same peer (Section 7.3).
+*   **Updates (Section 7.5):**
+    *   Until the signature is checked, every byte is hostile: SYSTEM, header and pieces. Pairing doesn't help: a receiver pairs with whoever asks first, and addresses can be copied. No text or length from a header may be shown, stored or used before `eta_update_verify` passes, and then only its result, never the bytes again.
+    *   The signature covers the header; the pieces are only trusted once the SHA-256 of what is on the card is the one in the header. Whoever writes the card MUST check the signature itself, and not rely on the network program.
+    *   The check after writing MUST read the card itself, not a copy the system still has in memory. A system that can't do that says so in its documents.
+    *   The signing step MUST know the version published before and refuse a jump (another first number, or the second more than one higher) unless told that it is meant.
+    *   A sender checks `SYSTEM` with `eta_system_parse` before it shows it.
 *   **Least privilege (informative):** raw Ethernet access needs elevated privileges on most systems. Implementations SHOULD drop privileges after opening their network access.
 
 ## 15. Registration considerations

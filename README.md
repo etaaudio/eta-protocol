@@ -6,8 +6,10 @@ The part every ETA program shares: how ETA sends bit-perfect audio over Ethernet
 
 - [`docs/SPEC.md`](docs/SPEC.md): the protocol
 - [`docs/status-socket.md`](docs/status-socket.md): how `eta-tui` and ETA Player talk to a running sender or receiver
-- `common/`: packets, clocks, sample formats, the file decoder and the test signal, in C11 with no dependencies
+- `common/`: packets, clocks, sample formats, the file decoder and the test signal, in C11; only `eta_update.c` needs anything else
 - `tools/eta-mkfile.c`: makes test files
+- [`docs/update.md`](docs/update.md): the files receivers are updated with; `common/eta_update.c` checks them, `tools/eta-mkupdate.c` makes and signs them
+- [`third_party/`](third_party/README.md): the Ed25519 and SHA-256 code that needs
 
 **Uses:** nothing.
 **Used by:** [eta-sender](https://github.com/etaaudio/eta-sender), [eta-receiver](https://github.com/etaaudio/eta-receiver) and [Lyte OS](https://github.com/etaaudio/lyte-os).
