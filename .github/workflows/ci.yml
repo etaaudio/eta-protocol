@@ -61,3 +61,6 @@ jobs:
             gcc -std=c11 -Wall -Wextra -Werror -O2 -Icommon $srcs tests/test_$n.c -o test_$n.exe -lm
             ./test_$n.exe
           done
+          gcc -std=c11 -Wall -Wextra -Werror -O2 -Icommon -Ithird_party/monocypher -Ithird_party/sha-2 common/eta_proto.c common/eta_update.c \
+              third_party/monocypher/*.c third_party/sha-2/sha-256.c tests/test_update.c -o test_update.exe
+          ./test_update.exe

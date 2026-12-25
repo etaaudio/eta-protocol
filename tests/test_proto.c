@@ -285,6 +285,24 @@ static void buffer_levels(void)
     printf("ok   buffer levels: typed, in CAPS old and new, in SET\n");
 }
 
+/* SPEC 7.5: the largest piece of an update gets through, and comes back whole */
+static void update_piece(void)
+{
+    static uint8_t in[1275], out[1275];
+    for (size_t i = 0; i < sizeof in; i++) in[i] = (uint8_t)(i * 7);
+    eta_ctrl_begin(b, CAP, ETA_T_UPDATE, SND);
+    u8t(ETA_TAG_UPDATE_STEP, 2);
+    u32t(ETA_TAG_UPDATE_PLACE, 9000000);
+    for (size_t i = 0; i < sizeof in; i += 255) TLV(ETA_TAG_UPDATE_DATA, in + i, 255);
+    size_t n = eta_ctrl_finish(b);
+    assert(n == 1302 && eta_validate(b, n, 0) == 1302);
+    assert(eta_tlv_join(b, n, ETA_TAG_UPDATE_DATA, out, sizeof out) == 1275 && !memcmp(in, out, sizeof in));
+    eta_ctrl_begin(b, CAP, ETA_T_UPDATE_STATE, RCV);
+    n = eta_ctrl_finish(b);
+    assert(eta_validate(b, n, 0) == (int)n);
+    printf("ok   UPDATE with 1,275 bytes, UPDATE_STATE\n");
+}
+
 int main(void)
 {
     buffer_levels();
@@ -293,6 +311,7 @@ int main(void)
     round_trips();
     validation_rules();
     tlv_index();
+    update_piece();
     printf("all passed\n");
     return 0;
 }

@@ -1,4 +1,4 @@
-/* ETA update files (.update): read, check and compare. Layout and rules: docs/update.md.
+/* ETA update files (.update): read, check and compare. Layout: docs/update.md; sending one: SPEC 7.5.
  * SPDX-License-Identifier: MIT
  *
  * Shared by the receivers and the sender. Nothing here allocates, does I/O or keeps state.
@@ -16,7 +16,7 @@
 #define ETA_UPD_VER     32             /* version: at most 31 */
 #define ETA_UPD_KEY     32             /* an Ed25519 public key */
 
-/* Why an update is refused. Functions return 0, or one of these negated; UPDATE_RESULT carries them (docs/update.md).
+/* Why an update is refused. Functions return 0, or one of these negated; UPDATE_RESULT carries them (SPEC 7.5).
  * From ETA_UPD_ETRIAL on, only the receiver itself can tell. */
 enum {
     ETA_UPD_EHEADER = 1,   /* not an update file, damaged, or a format this program doesn't know */
@@ -33,9 +33,7 @@ enum {
     ETA_UPD_EWRITE,        /* the card can't be written or read back */
 };
 
-/* Messages and tags of an update over the network (docs/update.md). Here until SPEC.md has them. */
-enum { ETA_T_UPDATE = 0x19, ETA_T_UPDATE_STATE = 0x1A };
-enum { ETA_TAG_SYSTEM = 0x27, ETA_TAG_UPDATE_STEP, ETA_TAG_UPDATE_HEADER, ETA_TAG_UPDATE_PLACE, ETA_TAG_UPDATE_DATA, ETA_TAG_UPDATE_RESULT };
+/* What UPDATE_STEP and UPDATE_RESULT carry (SPEC 7.5) */
 enum { ETA_UPD_BEGIN = 1, ETA_UPD_PIECE, ETA_UPD_END, ETA_UPD_KEEP };                             /* UPDATE_STEP */
 enum { ETA_UPD_RECEIVING = 1, ETA_UPD_WRITING, ETA_UPD_WRITTEN, ETA_UPD_KEPT, ETA_UPD_REFUSED };   /* UPDATE_RESULT */
 #define ETA_UPD_PIECE_MAX 1275

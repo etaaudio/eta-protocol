@@ -1,6 +1,6 @@
-# Update files and messages (proposal)
+# Update files
 
-**Status:** proposal, not part of `SPEC.md` yet. The code for the file is in `common/eta_update.h`; the messages are not in `eta_proto.h` yet.
+The file a receiver is updated with. `common/eta_update.h` reads and checks it.
 
 ## The file
 
@@ -21,59 +21,9 @@
 - **Another layout** gets another format version, and older receivers refuse it.
 - **Making one:** `tools/eta-mkupdate.c`.
 
-## Proposed for SPEC.md, revision 1.17
+## Sending one
 
-Free on 2026-12-24, on `main` and on every branch. Taken but not merged: revision 1.13 and tag `0x26` (pull request 1), revision 1.16 (pull request 6).
-
-### 6.3 Tags
-
-| Tag | Name | Value | Kind |
-|---|---|---|---|
-| `0x27` | SYSTEM | UTF-8: the system the receiver runs, a space and its version: `beta-os 1.2.0` | single |
-| `0x28` | UPDATE_STEP | 1 byte: 1 = begin, 2 = piece, 3 = end, 4 = keep | single |
-| `0x29` | UPDATE_HEADER | 180 bytes: the header of the update file | single |
-| `0x2A` | UPDATE_PLACE | 4 bytes: a place in the system file, in bytes from its start | single |
-| `0x2B` | UPDATE_DATA | bytes of the system file | list |
-| `0x2C` | UPDATE_RESULT | 2 bytes: state, then the reason (0 unless refused) | single |
-
-### 7.1 and 7.2 Messages
-
-| Type | Name | From → to | Required | Optional |
-|---|---|---|---|---|
-| `0x19` | UPDATE | sender → receiver | UPDATE_STEP; begin and end: UPDATE_HEADER; piece: UPDATE_PLACE, UPDATE_DATA; keep: SYSTEM | — |
-| `0x1A` | UPDATE_STATE | receiver → sender | UPDATE_RESULT; while receiving: UPDATE_PLACE | — |
-
-CAPS gains the optional SYSTEM. A receiver without it can't be updated: the sender MUST NOT send it UPDATE, and tells the user to write the card by hand.
-
-| State | | Reason (`ETA_UPD_E…`) | |
-|---|---|---|---|
-| 1 | receiving; UPDATE_PLACE is the next place wanted | 1 HEADER, 2 KEY, 3 SIGNATURE | not ours, or damaged |
-| 2 | writing and checking the card | 4 SYSTEM, 5 BOARD, 6 OLDER, 7 SIZE | not for this receiver |
-| 3 | written; the receiver restarts to try it | 8 DATA, 12 WRITE | the data or the card is bad |
-| 4 | kept | 9 TRIAL, 10 BUSY | not now |
-| 5 | refused, and why | 11 NOTBEGUN | nothing begun, or given up; nothing to keep |
-
-### 7.5 Updating a receiver
-
-- **Who:** a paired sender. UPDATE from anyone else MUST be ignored, without an answer.
-- **One question, one answer:** every UPDATE gets one UPDATE_STATE, sent only to its sender. The sender waits for it before the next step, and repeats the step after 200 ms without one. After 10 s without any answer it tells the user.
-- **Begin:** the receiver checks in this order, the cheap things first: itself on trial; a stream open, or another peer updating; the form of the header; the signature; system, board, version and size. It MUST NOT check more than one signature per second (BUSY). When it refuses a header for KEY, SIGNATURE, SYSTEM, BOARD, OLDER or SIZE, it keeps the header and gives the same answer to the same header without checking again. BUSY and TRIAL are for now only: they are not kept, and the sender may try again after 1 s. Nothing is stored before all of it passes.
-- **Piece:** 1 to 1,275 bytes in UPDATE_DATA fields of up to 255, joined in order (`eta_tlv_join`), at most 1,302 bytes in all; less when MAX_PACKET is smaller. Only a piece at exactly the place wanted, that ends within the length in the header, is stored. Any other (repeated, early, overlapping, too long) is dropped whole. Both get the next place wanted, so the sender always goes on from the answer.
-- **End:** only when the place wanted is the length, else the answer is "receiving". Then "writing" until the card is written and read back, and "written" or "refused". Repeating "end" asks again and starts nothing twice. After "written" the receiver goes on answering for 1 s, then restarts. When that answer is lost, the new version in CAPS says the same.
-- **Carrying on:** "begin" with the same 180 bytes, from the same or another paired peer, gives the place wanted, not 0, as long as the receiver has the pieces: after a pause, a give-up or a restart of its program. Another header starts from 0. A stream opened after a give-up MAY free them.
-- **One computer at a time:** from "begin" to "written", refused or given up, the update belongs to that peer, by DEVICE_ID, so also after it restarts or moves. Others get BUSY.
-- **Giving up:** 10 s without a new piece while "receiving". A repeated or misplaced piece doesn't count; "begin" with the same header does. This clock doesn't run while "writing". A whole update may take 10 minutes from its first "begin"; carrying on with the same header doesn't start that again. After it the update is given up, its pieces are freed and music is allowed.
-- **No music meanwhile:** OPEN gets ERROR `BUSY` (`0x0007`), also with TAKEOVER, which senders of any revision already handle. STATUS, HELLO and PROBE go on as always.
-- **Keep:** SYSTEM names the version to keep. If it is the running one, the receiver makes it the usual one, if it isn't yet, and answers "kept", every time it is asked. Otherwise it refuses with NOTBEGUN and changes nothing.
-- **The sender** MUST NOT switch to another receiver (Section 11.5) between "begin" and "kept". It sends "keep" once CAPS has the new SYSTEM and, if there was a DAC before, a DAC again.
-
-### 14 Security
-
-- Until the signature is checked, every byte is hostile: SYSTEM, header and pieces. Pairing doesn't help: a receiver pairs with whoever asks first, and addresses can be copied. No text or length from a header may be shown, stored or used before `eta_update_verify` passes, and then only its result, never the bytes again.
-- The signature covers the header; the pieces are only trusted once the SHA-256 of what is on the card is the one in the header. Whoever writes the card MUST check the signature itself, and not rely on the network program.
-- The check after writing MUST read the card itself, not a copy the system still has in memory. A system that can't do that says so in its documents.
-- The signing step MUST know the version published before and refuse a jump (another first number, or the second more than one higher) unless told that it is meant.
-- A sender checks `SYSTEM` with `eta_system_parse` before it shows it.
+SPEC.md, Sections 7.5 and 14 (revision 1.17).
 
 ## Open points
 
