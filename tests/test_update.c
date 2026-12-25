@@ -1,6 +1,7 @@
 /* Checks common/eta_update against docs/update.md. SPDX-License-Identifier: MIT
- * Built and run by tests/run.sh. The keys are thrown away: made from /dev/urandom at each run.
+ * Built and run by tests/run.sh. The keys are thrown away: made at random at each run.
  * With arguments it checks a file as a receiver on version 1.2.0 would: test_update <public key> <file> <system> <board> */
+#define _CRT_RAND_S   /* Windows: rand_s */
 #include "eta_update.h"
 #include "eta_proto.h"
 #include "monocypher-ed25519.h"
@@ -17,9 +18,13 @@ static uint8_t file[FILE_LEN + 1];
 
 static void rnd(void *p, size_t n)
 {
+#ifdef _WIN32
+    for (size_t i = 0; i < n; i++) { unsigned v; assert(!rand_s(&v)); ((uint8_t *)p)[i] = (uint8_t)v; }
+#else
     static FILE *f;
     if (!f) f = fopen("/dev/urandom", "rb");
     assert(f && fread(p, 1, n, f) == n);
+#endif
 }
 
 static size_t unhex(const char *s, uint8_t *out)
