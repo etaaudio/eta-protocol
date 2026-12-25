@@ -36,6 +36,8 @@ enum {
     ETA_T_PROBE_OK = 0x16,
     ETA_T_SET      = 0x17,         /* revision 1.5: a paired sender changes the receiver's settings (SPEC 7.4) */
     ETA_T_SYNC     = 0x18,         /* revision 1.9: sender -> group follower, the leader's lag (SPEC 10.3) */
+    ETA_T_UPDATE   = 0x19,         /* revision 1.17: a paired sender sends an update file (SPEC 7.5) */
+    ETA_T_UPDATE_STATE = 0x1A,
     ETA_T_STATUS   = 0x20,
     ETA_T_NACK     = 0x21,         /* reserved: never sent in v1 */
     ETA_T_ERROR    = 0x7F,
@@ -82,6 +84,12 @@ enum {
     ETA_TAG_BUFFER_US         = 0x25,   /* revision 1.12: the buffer level, us (4); in CAPS then the smallest it can do (4) */
     ETA_TAG_BLOCK_US          = 0x26,   /* revision 1.13: the USB block, us (4); in CAPS then the one asked for (4), 0 = automatic */
     ETA_TAG_TARGET_LAG        = 0x24,   /* revision 1.9: in SYNC, the lag to hold, ns (signed 4) */
+    ETA_TAG_SYSTEM            = 0x27,   /* revision 1.17: "beta-os 1.2.0"; read it with eta_system_parse */
+    ETA_TAG_UPDATE_STEP       = 0x28,   /* these: SPEC 7.5, values in eta_update.h */
+    ETA_TAG_UPDATE_HEADER     = 0x29,
+    ETA_TAG_UPDATE_PLACE      = 0x2A,
+    ETA_TAG_UPDATE_DATA       = 0x2B,
+    ETA_TAG_UPDATE_RESULT     = 0x2C,
 };
 
 /* Receiver states carried in STATE (SPEC 6.3). */
