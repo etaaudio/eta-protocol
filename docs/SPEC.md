@@ -18,6 +18,7 @@
 *   **Revision 1.14 (2026-12-24):** a sender switches by itself to another receiver when its own is gone (Section 11.5). Nothing on the wire changes.
 *   **Revision 1.15 (2026-12-24):** a sender switches within seconds to a receiver turned on after its own went (Section 11.5), switches off a group member that stopped answering (Section 11.6), and tries the default settings when the first stream to a new receiver fails (Section 11.7). Nothing on the wire changes.
 *   **Revision 1.17 (2026-12-24):** a sender can send a receiver a signed update file (Section 7.5): the messages UPDATE (type `0x19`) and UPDATE_STATE (`0x1A`), tags `0x27`–`0x2C`, and SYSTEM in CAPS. Optional for both sides; without SYSTEM nothing changes. A receiver before 1.17 drops UPDATE as an unknown type. Revision 1.16 is set aside for a change not merged yet.
+*   **Revision 1.18 (2026-12-25):** USB blocks of 5 and 10 ms. A receiver that takes blocks over 2 ms says the largest in CAPS, with BLOCK_MAX_US (tag `0x2D`); 5000 and 10000 µs, up to that, are then values of BLOCK_US too (Section 7.4). An earlier sender ignores it, and an earlier receiver is never asked.
 *   **License:** CC BY 4.0 (see `docs/LICENSE-SPEC`)
 *   **Design document:** `docs/designs/eta_design.md` (revision 3). Where the two disagree on wire behavior, this document wins.
 
@@ -275,13 +276,14 @@ Other codes are reserved. A receiver MUST reject an OPEN with an unknown format 
 | `0x23` | SYNC_LAG | 8 bytes: the receiver's lag in ns (signed, 4 bytes), then slips since OPEN (4 bytes) (Section 10.3) | single |
 | `0x24` | TARGET_LAG | 4 bytes: in SYNC, the lag in ns a follower holds (signed; 1 to 1,000,000,000) (Section 10.3) | single |
 | `0x25` | BUFFER_US | revision 1.12. In CAPS 8 bytes: the buffer level, then the smallest the receiver can do; in SET 4 bytes: the level. µs, 250–500,000 | single |
-| `0x26` | BLOCK_US | revision 1.13. In CAPS 8 bytes: the USB block in use, then the one asked for (0 = automatic); in SET 4 bytes: the block, 0 = automatic. µs: 125, 250, 500, 1000 or 2000 | single |
+| `0x26` | BLOCK_US | revision 1.13. In CAPS 8 bytes: the USB block in use, then the one asked for (0 = automatic); in SET 4 bytes: the block, 0 = automatic. µs: 125, 250, 500, 1000 or 2000; from revision 1.18 also 5000 and 10000 | single |
 | `0x27` | SYSTEM | revision 1.17. UTF-8: the system the receiver runs, a space and its version: `beta-os 1.2.0` | single |
 | `0x28` | UPDATE_STEP | 1 byte: 1 = begin, 2 = piece, 3 = end, 4 = keep | single |
 | `0x29` | UPDATE_HEADER | 180 bytes: the header of the update file | single |
 | `0x2A` | UPDATE_PLACE | 4 bytes: a place in the system file, in bytes from its start | single |
 | `0x2B` | UPDATE_DATA | bytes of the system file | list |
 | `0x2C` | UPDATE_RESULT | 2 bytes: state, then the reason (0 unless refused) | single |
+| `0x2D` | BLOCK_MAX_US | revision 1.18. In CAPS, 4 bytes: the largest USB block the receiver takes, µs. Without it 2000 | single |
 
 ## 7. Messages
 
@@ -310,7 +312,7 @@ Other codes are reserved. A receiver MUST reject an OPEN with an unknown format 
 | Message | Required | Optional |
 |---|---|---|
 | HELLO | VERSIONS | NAME, DEVICE_ID, HOST_ID |
-| CAPS | VERSIONS (the one chosen version), NAME, FORMATS, MAX_PACKET, STATE | DAC_NAME, DEVICE_ID, BUFFER_MS, BUFFER_US, OUTPUTS, WAITING, BLOCK_US, SYSTEM |
+| CAPS | VERSIONS (the one chosen version), NAME, FORMATS, MAX_PACKET, STATE | DAC_NAME, DEVICE_ID, BUFFER_MS, BUFFER_US, OUTPUTS, WAITING, BLOCK_US, BLOCK_MAX_US, SYSTEM |
 | SET | at least one of BUFFER_MS, BUFFER_US, OUTPUT_ID, PAIR_ID, BLOCK_US | — |
 | SYNC | GENERATION, TARGET_LAG | — |
 | UPDATE | UPDATE_STEP; begin and end: UPDATE_HEADER; piece: UPDATE_PLACE, UPDATE_DATA; keep: SYSTEM | — |
@@ -359,7 +361,7 @@ Other codes are reserved. A receiver MUST reject an OPEN with an unknown format 
 *   **PAIR_ID:** the receiver pairs the waiting sender with that DEVICE_ID (Section 11.3).
 *   **OUTPUT_ID:** the receiver switches to that playback device (an id from its latest OUTPUTS): it stops a running stream, opens the device, and sends CAPS with the new formats.
 *   **Several OUTPUT_IDs (revision 1.10):** a receiver that plays several DACs (Section 10.1) takes up to 4, in order: the first leads. More than it supports, an unknown id or one listed twice gets ERROR `BAD_SETTING`. A receiver before 1.10 keeps only the last and plays that device alone (Appendix A.17).
-*   **BLOCK_US (revision 1.13):** the receiver hands sound to its USB controller in blocks of this size, or chooses it from its buffer level again (0). It ends a running stream, as for BUFFER_MS. A block of more than half the buffer level, or one the DAC can't take, gets ERROR `BAD_SETTING`; a later buffer level under two blocks makes it automatic again. It isn't kept over a restart. A sender MUST NOT send it to a receiver whose CAPS has no BLOCK_US.
+*   **BLOCK_US (revision 1.13):** the receiver hands sound to its USB controller in blocks of this size, or chooses it from its buffer level again (0). It ends a running stream, as for BUFFER_MS. A block of more than half the buffer level, or one the DAC can't take, gets ERROR `BAD_SETTING`; a later buffer level under two blocks makes it automatic again. It isn't kept over a restart. A sender MUST NOT send it to a receiver whose CAPS has no BLOCK_US. It MUST NOT ask for more than BLOCK_MAX_US, or 2000 without that.
 *   **Reply:** the new CAPS. A value it can't use gets ERROR `BAD_SETTING` and changes nothing.
 *   **Rate:** a sender SHOULD NOT send more than one SET per second.
 

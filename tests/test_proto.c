@@ -288,8 +288,8 @@ static void buffer_levels(void)
 /* Revision 1.13: USB blocks as people type them. */
 static void usb_blocks(void)
 {
-    assert(eta_block_parse("auto") == 0 && eta_block_parse("0.125") == 125 && eta_block_parse(".25") == 250 && eta_block_parse("0.5") == 500 && eta_block_parse("1") == 1000 && eta_block_parse("2") == 2000);
-    const char *bad[] = { "", "0", "0.1", "0.375", "1.5", "4", "-1", "nan", "inf", "1x", "Auto" };
+    assert(eta_block_parse("auto") == 0 && eta_block_parse("0.125") == 125 && eta_block_parse(".25") == 250 && eta_block_parse("0.5") == 500 && eta_block_parse("1") == 1000 && eta_block_parse("2") == 2000 && eta_block_parse("5") == 5000 && eta_block_parse("10") == 10000);
+    const char *bad[] = { "", "0", "0.1", "0.375", "1.5", "3", "4", "5.5", "8", "20", "-1", "nan", "inf", "1x", "Auto" };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) assert(eta_block_parse(bad[i]) == -1);
     assert(!eta_block_ok(0) && !eta_block_ok(375) && !eta_block_ok(4000));
     printf("ok   USB blocks: typed\n");

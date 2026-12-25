@@ -90,6 +90,7 @@ enum {
     ETA_TAG_UPDATE_PLACE      = 0x2A,
     ETA_TAG_UPDATE_DATA       = 0x2B,
     ETA_TAG_UPDATE_RESULT     = 0x2C,
+    ETA_TAG_BLOCK_MAX_US      = 0x2D,   /* revision 1.18: in CAPS, the largest USB block it takes, us (4); without it 2000 */
 };
 
 /* Receiver states carried in STATE (SPEC 6.3). */
@@ -197,9 +198,9 @@ uint32_t eta_buffer_parse(const char *ms);
 uint32_t eta_buffer_caps(const uint8_t *ms, uint8_t ms_len, const uint8_t *us, uint8_t us_len, uint32_t *smallest);
 /* One SET entry for a level: BUFFER_MS from 10 ms up, which every receiver with SET knows, else BUFFER_US. */
 size_t eta_buffer_set(uint32_t us, uint8_t val[4], uint8_t *tag);
-/* A USB block (revision 1.13) as people type it, "0.125" to "2" ms or "auto": us, 0 = automatic; -1 if it isn't one. */
+/* A USB block (revision 1.13) as people type it, "0.125" to "2" ms, "5" or "10" (1.18) or "auto": us, 0 = automatic; -1 if it isn't one. */
 int eta_block_parse(const char *ms);
-int eta_block_ok(uint32_t us);   /* 125, 250, 500, 1000 or 2000 */
+int eta_block_ok(uint32_t us);   /* 125, 250, 500, 1000, 2000, and 5000 or 10000 only for a receiver whose BLOCK_MAX_US says so */
 int eta_tlv_index_build(const uint8_t *buf, size_t len, eta_tlv_index *t);
 
 /* A list tag (VERSIONS, FORMATS) joined across repeats into out. Returns the
