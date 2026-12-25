@@ -1,7 +1,10 @@
 /* eta-mkupdate: makes a signed update file from a system file (docs/update.md). SPDX-License-Identifier: MIT
  *
- *   eta-mkupdate --system beta-os --board pi4 --version 1.3.0 [--key-fd N] <system file> <new .update file>
+ *   eta-mkupdate --system beta-os --board pi4 --version 1.3.0 --previous 1.2.4 [--key-fd N] <system file> <new .update file>
  *   eta-mkupdate --public [--key-fd N]        prints the public key, for the receivers' list
+ *
+ * --previous is the version published before this one. A version that isn't newer, another first number or a second number more than
+ * one higher is refused: a version far too high would lock every receiver out of later updates. --any-version instead says it is meant.
  *
  * The private key is 32 random bytes as 64 hex digits, in the environment variable ETA_UPDATE_KEY or, better
  * (other programs of the same user can read an environment), from the file descriptor N. It is never an
@@ -65,6 +68,16 @@ static void read_key(int fd, uint8_t public[ETA_UPD_KEY])
     crypto_ed25519_key_pair(secret, public, seed);   /* wipes seed */
 }
 
+static void check_step(const char *was, const char *now)
+{
+    int order;
+    unsigned a[2], b[2];
+    if (eta_version_compare(now, was, &order)) die("a version isn't like 1.3.0 or 1.3.0-beta.1");
+    if (order <= 0) die("the version isn't newer than the previous one");
+    if (sscanf(was, "%u.%u", a, a + 1) != 2 || sscanf(now, "%u.%u", b, b + 1) != 2 || a[0] != b[0] || b[1] > a[1] + 1)
+        die("the version jumps too far from the previous one; if that is meant: --any-version");
+}
+
 static void field(char *to, size_t size, const char *s)
 {
     if (!s || strlen(s) >= size) die("--system, --board (at most 15 characters) and --version (at most 31) are needed");
@@ -74,13 +87,15 @@ static void field(char *to, size_t size, const char *s)
 int main(int argc, char **argv)
 {
     static const struct option opts[] = { { "system", 1, 0, 's' }, { "board", 1, 0, 'b' }, { "version", 1, 0, 'v' },
-                                          { "key-fd", 1, 0, 'k' }, { "public", 0, 0, 'p' }, { 0, 0, 0, 0 } };
-    const char *system = NULL, *board = NULL, *version = NULL;
-    int fd = -1, public_only = 0, c;
+                                          { "key-fd", 1, 0, 'k' }, { "previous", 1, 0, 'l' }, { "any-version", 0, 0, 'a' }, { "public", 0, 0, 'p' }, { 0, 0, 0, 0 } };
+    const char *system = NULL, *board = NULL, *version = NULL, *previous = NULL;
+    int any = 0, fd = -1, public_only = 0, c;
     while ((c = getopt_long(argc, argv, "", opts, NULL)) != -1) {
         if (c == 's') system = optarg;
         else if (c == 'b') board = optarg;
         else if (c == 'v') version = optarg;
+        else if (c == 'l') previous = optarg;
+        else if (c == 'a') any = 1;
         else if (c == 'p') public_only = 1;
         else if (c == 'k') {
             char *end;
@@ -104,6 +119,8 @@ int main(int argc, char **argv)
     field(u.system, sizeof u.system, system);
     field(u.board, sizeof u.board, board);
     field(u.version, sizeof u.version, version);
+    if (!previous == !any) die("--previous <version>, or --any-version, is needed");
+    if (previous) check_step(previous, u.version);
     read_key(fd, public[0]);
     memcpy(u.key_id, public[0], sizeof u.key_id);
 

@@ -57,12 +57,12 @@ CAPS gains the optional SYSTEM. A receiver without it can't be updated: the send
 
 - **Who:** a paired sender. UPDATE from anyone else MUST be ignored, without an answer.
 - **One question, one answer:** every UPDATE gets one UPDATE_STATE, sent only to its sender. The sender waits for it before the next step, and repeats the step after 200 ms without one. After 10 s without any answer it tells the user.
-- **Begin:** the receiver checks in this order, the cheap things first: itself on trial; a stream open, or another peer updating; the form of the header; the signature; system, board, version and size. It MUST NOT check more than one signature per second (BUSY). Nothing is stored before all of it passes.
+- **Begin:** the receiver checks in this order, the cheap things first: itself on trial; a stream open, or another peer updating; the form of the header; the signature; system, board, version and size. It MUST NOT check more than one signature per second (BUSY). When it refuses a header for KEY, SIGNATURE, SYSTEM, BOARD, OLDER or SIZE, it keeps the header and gives the same answer to the same header without checking again. BUSY and TRIAL are for now only: they are not kept, and the sender may try again after 1 s. Nothing is stored before all of it passes.
 - **Piece:** 1 to 1,275 bytes in UPDATE_DATA fields of up to 255, joined in order (`eta_tlv_join`), at most 1,302 bytes in all; less when MAX_PACKET is smaller. Only a piece at exactly the place wanted, that ends within the length in the header, is stored. Any other (repeated, early, overlapping, too long) is dropped whole. Both get the next place wanted, so the sender always goes on from the answer.
 - **End:** only when the place wanted is the length, else the answer is "receiving". Then "writing" until the card is written and read back, and "written" or "refused". Repeating "end" asks again and starts nothing twice. After "written" the receiver goes on answering for 1 s, then restarts. When that answer is lost, the new version in CAPS says the same.
 - **Carrying on:** "begin" with the same 180 bytes, from the same or another paired peer, gives the place wanted, not 0, as long as the receiver has the pieces: after a pause, a give-up or a restart of its program. Another header starts from 0. A stream opened after a give-up MAY free them.
 - **One computer at a time:** from "begin" to "written", refused or given up, the update belongs to that peer, by DEVICE_ID, so also after it restarts or moves. Others get BUSY.
-- **Giving up:** 10 s without a new piece while "receiving". A repeated or misplaced piece doesn't count; "begin" with the same header does. This clock doesn't run while "writing".
+- **Giving up:** 10 s without a new piece while "receiving". A repeated or misplaced piece doesn't count; "begin" with the same header does. This clock doesn't run while "writing". A whole update may take 10 minutes from its first "begin"; carrying on with the same header doesn't start that again. After it the update is given up, its pieces are freed and music is allowed.
 - **No music meanwhile:** OPEN gets ERROR `BUSY` (`0x0007`), also with TAKEOVER, which senders of any revision already handle. STATUS, HELLO and PROBE go on as always.
 - **Keep:** SYSTEM names the version to keep. If it is the running one, the receiver makes it the usual one, if it isn't yet, and answers "kept", every time it is asked. Otherwise it refuses with NOTBEGUN and changes nothing.
 - **The sender** MUST NOT switch to another receiver (Section 11.5) between "begin" and "kept". It sends "keep" once CAPS has the new SYSTEM and, if there was a DAC before, a DAC again.
@@ -71,17 +71,15 @@ CAPS gains the optional SYSTEM. A receiver without it can't be updated: the send
 
 - Until the signature is checked, every byte is hostile: SYSTEM, header and pieces. Pairing doesn't help: a receiver pairs with whoever asks first, and addresses can be copied. No text or length from a header may be shown, stored or used before `eta_update_verify` passes, and then only its result, never the bytes again.
 - The signature covers the header; the pieces are only trusted once the SHA-256 of what is on the card is the one in the header. Whoever writes the card MUST check the signature itself, and not rely on the network program.
+- The check after writing MUST read the card itself, not a copy the system still has in memory. A system that can't do that says so in its documents.
+- The signing step MUST know the version published before and refuse a jump (another first number, or the second more than one higher) unless told that it is meant.
 - A sender checks `SYSTEM` with `eta_system_parse` before it shows it.
 
-## Weak points in the design
+## Open points
 
-Not changed here; for the owner and the sessions concerned.
+For the owner to decide:
 
-1. **Old signed versions.** Anyone the Pi is paired with can install any signed version newer than the running one, also a pre-release that was withdrawn, and nothing can take a signature back. Ways out: sign pre-releases with a key that normal cards don't know, or let a Pi on a release refuse pre-releases unless told otherwise on the Pi.
-2. **A version that is too high locks everyone out.** One signed `999.0.0`, by mistake or with a stolen key, and those Pis refuse every later update until the card is written by hand. The signing step should refuse a jump that isn't expected.
-3. **The spare key doesn't stop a stolen one.** Cards accept both until an update without the stolen key arrives, and the thief can be first.
-4. **"Keep" isn't proof.** It isn't signed: any paired computer can send it, so it can make a bad system permanent. It shows that the network works, not that music plays.
-5. **Reading back may not read the card.** Linux and FreeBSD can answer from memory what was just written. The read must go past that cache, or the check proves nothing about the card.
-6. **Blocking.** A paired computer that sends one byte every 9 s keeps the music off for as long as it likes. A limit for the whole update (10 minutes, say) would end that, at the cost of very slow networks.
-7. **Lyte's variants.** Its tags `v1.1.1-red-beta` and `v1.1.1-pi2aes-beta` aren't versions that can be put in order. If those are different systems for different DAC boards, that belongs in the board field, so a release may need several update files, and each Pi must know its own board exactly.
-8. **Piece count.** With pieces that fit every link, 9 MB is about 7,100 pieces, not 6,500.
+1. **Old signed versions.** Anyone the Pi is paired with can install any signed version newer than the running one, also a pre-release that was withdrawn. Nothing can take a signature back. Ways out: another key for pre-releases that normal cards don't know, or a Pi on a release refuses pre-releases unless told otherwise.
+2. **A stolen key.** Cards accept both keys until an update without the stolen one arrives, and the thief can be first.
+
+Known and accepted: "keep" isn't signed. It shows that the network works, not that music plays.

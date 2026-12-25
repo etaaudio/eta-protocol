@@ -33,6 +33,13 @@ enum {
     ETA_UPD_EWRITE,        /* the card can't be written or read back */
 };
 
+/* Messages and tags of an update over the network (docs/update.md). Here until SPEC.md has them. */
+enum { ETA_T_UPDATE = 0x19, ETA_T_UPDATE_STATE = 0x1A };
+enum { ETA_TAG_SYSTEM = 0x27, ETA_TAG_UPDATE_STEP, ETA_TAG_UPDATE_HEADER, ETA_TAG_UPDATE_PLACE, ETA_TAG_UPDATE_DATA, ETA_TAG_UPDATE_RESULT };
+enum { ETA_UPD_BEGIN = 1, ETA_UPD_PIECE, ETA_UPD_END, ETA_UPD_KEEP };                             /* UPDATE_STEP */
+enum { ETA_UPD_RECEIVING = 1, ETA_UPD_WRITING, ETA_UPD_WRITTEN, ETA_UPD_KEPT, ETA_UPD_REFUSED };   /* UPDATE_RESULT */
+#define ETA_UPD_PIECE_MAX 1275
+
 typedef struct {
     char     system[ETA_UPD_NAME], board[ETA_UPD_NAME], version[ETA_UPD_VER];   /* NUL-terminated */
     uint32_t length;       /* of the system file; never 0 */
