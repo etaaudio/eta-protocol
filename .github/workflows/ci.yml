@@ -19,7 +19,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  tested:   # the pull request had exactly these files and passed: not tested again
+    if: github.event_name == 'push' && github.ref_name == 'main'
+    uses: etaaudio/ETA/.github/workflows/tested.yml@main
   linux:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
     name: Linux (${{ matrix.runner }})
     strategy:
       fail-fast: false
@@ -49,6 +54,8 @@ jobs:
         run: gh api "repos/$GITHUB_REPOSITORY/statuses/$(git rev-parse HEAD)" -f context=Mac -f state=$STATE -f description="tests/mac.sh on GitHub's Mac" --silent
 
   windows:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
     name: Windows
     runs-on: windows-latest
     defaults:
