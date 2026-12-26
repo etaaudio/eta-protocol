@@ -20,6 +20,7 @@
 *   **Revision 1.16:** receivers that are turned on join the music that plays (Section 11.8); a follower's output starts on TARGET_LAG with its DAC queue counted once (Section 10.3). No new packets.
 *   **Revision 1.17 (2026-12-24):** a sender can send a receiver a signed update file (Section 7.5): the messages UPDATE (type `0x19`) and UPDATE_STATE (`0x1A`), tags `0x27`–`0x2C`, and SYSTEM in CAPS. Optional for both sides; without SYSTEM nothing changes. A receiver before 1.17 drops UPDATE as an unknown type. Revision 1.16 is set aside for a change not merged yet.
 *   **Revision 1.18 (2026-12-25):** USB blocks of 5 and 10 ms. A receiver that takes blocks over 2 ms says the largest in CAPS, with BLOCK_MAX_US (tag `0x2D`); 5000 and 10000 µs, up to that, are then values of BLOCK_US too (Section 7.4). An earlier sender ignores it, and an earlier receiver is never asked.
+*   **Revision 1.19 (2026-12-25):** songs sent ahead (Section 10.4): a sender that plays files may send them faster than they are played, and the receiver stores them and asks for lost packets again. NACK (type `0x21`) and tags `0x2E`–`0x31`. Optional for both sides: without AHEAD_BYTES in CAPS nothing changes, and a receiver never sends NACK or ARRIVED_TO unless the sender asked with AHEAD_FRAMES.
 *   **License:** CC BY 4.0 (see `docs/LICENSE-SPEC`)
 *   **Design document:** `docs/designs/eta_design.md` (revision 3). Where the two disagree on wire behavior, this document wins.
 
@@ -182,7 +183,7 @@ Every ETA packet begins with these four bytes:
 *   **Position decides placement:** a receiver MUST place samples by position, not by arrival order.
 *   **Missing positions:** a receiver MUST play format-correct silence (Section 5.3) for any position not received by the time it is needed, and MUST count each such gap.
 *   **Late packets:** packets whose positions have already been played MUST be dropped and counted.
-*   **Far-ahead packets:** packets more than 200 ms of audio ahead of the play position MUST be dropped and counted.
+*   **Far-ahead packets:** packets more than 200 ms of audio ahead of the play position MUST be dropped and counted; in a stream sent ahead, more than its AHEAD_FRAMES (Section 10.4).
 *   **Duplicates:** a duplicate position MAY overwrite the earlier copy.
 *   **Missing cycle:** one or more lost packets, detected as a gap in sequence numbers within a stream. A receiver MUST count missing cycles.
 
@@ -285,6 +286,10 @@ Other codes are reserved. A receiver MUST reject an OPEN with an unknown format 
 | `0x2B` | UPDATE_DATA | bytes of the system file | list |
 | `0x2C` | UPDATE_RESULT | 2 bytes: state, then the reason (0 unless refused) | single |
 | `0x2D` | BLOCK_MAX_US | revision 1.18. In CAPS, 4 bytes: the largest USB block the receiver takes, µs. Without it 2000 | single |
+| `0x2E` | AHEAD_BYTES | revision 1.19. In CAPS, 8 bytes: about how much music the receiver can store (Section 10.4) | single |
+| `0x2F` | AHEAD_FRAMES | revision 1.19. In OPEN, 4 bytes: how many frames ahead of the play position the sender would send; in OPEN_OK: how many it may, the same or fewer (Section 10.4) | single |
+| `0x30` | MISSING | revision 1.19. Repeated 12-byte entries: wire position (8 bytes), frames (4 bytes) | list |
+| `0x31` | ARRIVED_TO | revision 1.19. In STATUS, 8 bytes: every frame before this position has arrived | single |
 
 ## 7. Messages
 
@@ -305,7 +310,7 @@ Other codes are reserved. A receiver MUST reject an OPEN with an unknown format 
 | `0x19` | UPDATE | sender → receiver (revision 1.17) | unicast |
 | `0x1A` | UPDATE_STATE | receiver → sender (revision 1.17) | unicast |
 | `0x20` | STATUS | receiver → sender | unicast |
-| `0x21` | NACK | reserved for retransmission; MUST NOT be sent in version 1 | — |
+| `0x21` | NACK | receiver → sender (revision 1.19, Section 10.4) | unicast |
 | `0x7F` | ERROR | either | unicast |
 
 ### 7.2 Required and optional TLVs
@@ -313,17 +318,18 @@ Other codes are reserved. A receiver MUST reject an OPEN with an unknown format 
 | Message | Required | Optional |
 |---|---|---|
 | HELLO | VERSIONS | NAME, DEVICE_ID, HOST_ID |
-| CAPS | VERSIONS (the one chosen version), NAME, FORMATS, MAX_PACKET, STATE | DAC_NAME, DEVICE_ID, BUFFER_MS, BUFFER_US, OUTPUTS, WAITING, BLOCK_US, BLOCK_MAX_US, SYSTEM |
+| CAPS | VERSIONS (the one chosen version), NAME, FORMATS, MAX_PACKET, STATE | DAC_NAME, DEVICE_ID, BUFFER_MS, BUFFER_US, OUTPUTS, WAITING, BLOCK_US, BLOCK_MAX_US, AHEAD_BYTES, SYSTEM |
 | SET | at least one of BUFFER_MS, BUFFER_US, OUTPUT_ID, PAIR_ID, BLOCK_US | — |
 | SYNC | GENERATION, TARGET_LAG | — |
 | UPDATE | UPDATE_STEP; begin and end: UPDATE_HEADER; piece: UPDATE_PLACE, UPDATE_DATA; keep: SYSTEM | — |
 | UPDATE_STATE | UPDATE_RESULT; while receiving: UPDATE_PLACE | — |
-| OPEN | GENERATION, FORMAT, RATE, MAX_PACKET, PACKETS_PER_CYCLE, CYCLE_US | TAKEOVER |
-| OPEN_OK | GENERATION | ALSA_BUFFER, ALSA_PERIOD |
+| OPEN | GENERATION, FORMAT, RATE, MAX_PACKET, PACKETS_PER_CYCLE, CYCLE_US | TAKEOVER, AHEAD_FRAMES |
+| OPEN_OK | GENERATION | ALSA_BUFFER, ALSA_PERIOD, AHEAD_FRAMES |
 | CLOSE | GENERATION | — |
 | PROBE | PROBE_SIZE, PAD (enough to reach PROBE_SIZE) | — |
 | PROBE_OK | PROBE_SIZE | — |
-| STATUS | STATE, OUTPUT_RUNNING; and while STREAMING: GENERATION, PLAYED_POS, OUTPUT_DELAY, RING_LEVEL, COUNTERS | ARRIVAL_SUMMARY, WRITE_SUMMARY, SYNC_LAG |
+| STATUS | STATE, OUTPUT_RUNNING; and while STREAMING: GENERATION, PLAYED_POS, OUTPUT_DELAY, RING_LEVEL, COUNTERS | ARRIVAL_SUMMARY, WRITE_SUMMARY, SYNC_LAG, ARRIVED_TO |
+| NACK | GENERATION, MISSING | — |
 | ERROR | ERROR_CODE | VERSIONS, ERROR_TEXT |
 
 *   **Missing required TLV:** the message MUST be dropped and counted.
@@ -505,6 +511,23 @@ A group's receivers each follow their own DAC, and a sender's rate can follow on
 *   **Leader:** never slips. Its sender follows its DAC as Section 10.2 says.
 *   **SYNC for another generation**, from another sender, or with TARGET_LAG out of range: drop it.
 
+### 10.4 Songs sent ahead (revision 1.19)
+
+A sender that plays files knows the sound long before it is due. Sent ahead and stored in the receiver, it plays on while the network is gone. Only for one receiver; live sound can't be sent this way.
+
+*   **Asking:** a receiver that can store music says about how much in CAPS (AHEAD_BYTES). A sender MAY then add AHEAD_FRAMES to OPEN. The receiver measures what it has at that moment and answers with AHEAD_FRAMES in OPEN_OK: what it grants, never more than asked. Without it in OPEN_OK the stream is an ordinary one. A repeated OPEN gets the same answer.
+*   **What doesn't apply to such a stream:** Section 4.2's rules on cycles (PACKETS_PER_CYCLE and CYCLE_US are sent and checked as always, but no packet carries the cycle-start flag, positions may repeat, and any number of packets may be sent at once), Sections 10.2 and 10.3, and SYNC. `seq` counts every packet sent, a repeated one too.
+*   **How far:** the sender MUST NOT send past PLAYED_POS + the granted AHEAD_FRAMES. The receiver MAY drop less than that when its memory runs short; it isn't lost, since ARRIVED_TO doesn't pass it.
+*   **How fast:** the sender SHOULD pace what it sends (informative: four times playing speed, up to 50 Mbit/s but at least 1.5 times playing speed), and SHOULD send nothing new after 300 ms without STATUS.
+*   **What has arrived:** STATUS carries ARRIVED_TO. While frames before the newest received one are missing, the receiver sends a NACK with each STATUS, listing up to 100 missing ranges, the first to be played first. Each NACK replaces the one before.
+*   **Sending again:** missing ranges go before new sound, under the same positions, and SHOULD NOT be repeated within 200 ms. When ARRIVED_TO stands still for 300 ms below what was sent and nothing is listed, the sender sends again from ARRIVED_TO. It MUST keep what it has sent from ARRIVED_TO on, and so limits how far past it it sends.
+*   **Start:** output starts once 0.5 s without holes is stored, or, with less, once nothing has arrived for 0.5 s.
+*   **A hole at the play position:** up to 100 ms of it is played as silence and counted as a gap, like today. When more is missing, or nothing is stored, the receiver plays silence and PLAYED_POS stands still. This is the exception to Section 10.1's rule that silence counts as audio. Playing goes on from that position once 0.5 s is stored, or the hole is filled and nothing has arrived for 0.5 s.
+*   **No skipping:** late packets and output underruns never make the receiver leave out stored sound or end the stream.
+*   **How long it lives:** T_IDLE counts from the moment nothing is left to play. The sender keeps the stream without STATUS until 2 s after RING_LEVEL and OUTPUT_DELAY of the last one must have been played; in that time T_STATUS does not expire, and it says HELLO once a second to the same receiver. The receiver's own link going down doesn't end the stream or its pairing.
+*   **The end:** when such a stream ends for any reason but a lost DAC (CLOSE, a new OPEN, a takeover), the receiver drops what is stored. It first fades PCM out over 5 ms, or plays 5 ms of DSD silence for DSD and DoP, and answers a new OPEN only after that. Until the next OPEN, STATUS in state IDLE carries GENERATION and the final PLAYED_POS, so that the sender knows where to go on.
+*   **Nobody in control:** a receiver ends the stream when a control packet of its sender carries a new epoch. A sender that wants no stream and sees STATUS with state STREAMING and a generation of its own sends CLOSE for it. STATUS with another generation, later than 300 ms after OPEN_OK, means the same as TAKEN_OVER.
+
 ## 11. Pairing
 
 *   **Unpaired receiver:**
@@ -670,12 +693,12 @@ Timers are in Section 12.3. Any event not listed in a state is ignored. Ignored 
 | Timer | Side | Value | Purpose |
 |---|---|---|---|
 | T_HELLO | sender | 1 s | HELLO interval in DISCOVERING and FAULT |
-| T_STATUS | sender | 500 ms | No STATUS for this long means the link is down. Armed only after the first STATUS of a session. |
+| T_STATUS | sender | 500 ms | No STATUS for this long means the link is down. Armed only after the first STATUS of a session. A stream sent ahead lives longer (Section 10.4). |
 | T_PROBE | sender | 200 ms | PROBE retry (3 tries in total) |
 | T_OPEN | sender | 200 ms | OPEN retry (5 tries in total) |
 | T_CLOSE | sender | 200 ms | CLOSE retry until STATUS shows IDLE |
 | T_STATUS_TX | receiver | 100 ms ± 10 ms | STATUS interval |
-| T_IDLE | receiver | 2 s | No audio for this long while streaming ends the stream |
+| T_IDLE | receiver | 2 s | No audio for this long while streaming ends the stream; in a stream sent ahead, nothing left to play for this long (Section 10.4) |
 | T_UPDATE | sender | 200 ms | UPDATE retry; after 10 s without an answer the user is told |
 | T_UPDATE_RX | receiver | 10 s / 10 min | Without a new piece, or in all: the update is given up |
 | — | receiver | 1 s | DAC retry interval in NO_DAC (informative) |

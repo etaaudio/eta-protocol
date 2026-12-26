@@ -39,7 +39,7 @@ enum {
     ETA_T_UPDATE   = 0x19,         /* revision 1.17: a paired sender sends an update file (SPEC 7.5) */
     ETA_T_UPDATE_STATE = 0x1A,
     ETA_T_STATUS   = 0x20,
-    ETA_T_NACK     = 0x21,         /* reserved: never sent in v1 */
+    ETA_T_NACK     = 0x21,         /* revision 1.19: receiver -> sender, what is missing of a song sent ahead (SPEC 10.4) */
     ETA_T_ERROR    = 0x7F,
 };
 
@@ -91,6 +91,10 @@ enum {
     ETA_TAG_UPDATE_DATA       = 0x2B,
     ETA_TAG_UPDATE_RESULT     = 0x2C,
     ETA_TAG_BLOCK_MAX_US      = 0x2D,   /* revision 1.18: in CAPS, the largest USB block it takes, us (4); without it 2000 */
+    ETA_TAG_AHEAD_BYTES       = 0x2E,   /* revision 1.19, SPEC 10.4: in CAPS, about how much music it can store (8) */
+    ETA_TAG_AHEAD_FRAMES      = 0x2F,   /* in OPEN how far ahead the sender would send, in OPEN_OK how far it may, frames (4) */
+    ETA_TAG_MISSING           = 0x30,   /* in NACK, a list: position (8), frames (4) */
+    ETA_TAG_ARRIVED_TO        = 0x31,   /* in STATUS: everything before this position has arrived (8) */
 };
 
 /* Receiver states carried in STATE (SPEC 6.3). */
