@@ -1,30 +1,16 @@
-# eta-protocol
+<p align="center"><img src="https://raw.githubusercontent.com/etaaudio/ETA/main/docs/images/logo/eta-player.png" alt="ETA Protocol logo" width="128"></p>
+<h1 align="center">ETA Protocol</h1>
+<p align="center">The language ETA programs speak to each other.</p>
 
-The part every ETA program shares: how ETA sends bit-perfect audio over Ethernet, written down and as C code.
+**Just want to play music? You don't need anything from this page.**
 
-**To use ETA, download it from [ETA](https://github.com/etaaudio/ETA/releases/latest).** This repository is for building ETA programs.
+- On your computer: [get ETA for Mac or Windows](https://github.com/etaaudio/ETA/releases/latest).
+- On a Raspberry Pi: [get ODE](https://github.com/etaaudio/open-design-endpoint-gentoo#set-it-up), which has the receiver on it.
 
-- [`docs/SPEC.md`](docs/SPEC.md): the protocol
-- [`docs/status-socket.md`](docs/status-socket.md): how `eta-tui` and ETA Player talk to a running sender or receiver
-- `common/`: packets, clocks, sample formats, the file decoder and the test signal, in C11; only `eta_update.c` needs anything else
-- `tools/eta-mkfile.c`: makes test files
-- [`docs/update.md`](docs/update.md): the files receivers are updated with; `common/eta_update.c` checks them, `tools/eta-mkupdate.c` makes and signs them
-- [`third_party/`](third_party/README.md): the Ed25519 and SHA-256 code that needs
+This is a building block for programmers. ETA and ODE are built from parts like this one.
 
-**Uses:** nothing.
-**Used by:** [eta-sender](https://github.com/etaaudio/eta-sender), [eta-receiver](https://github.com/etaaudio/eta-receiver) and [Lyte OS](https://github.com/etaaudio/lyte-os).
+The code is under the [MIT licence](LICENSE), the specification under its [own terms](docs/LICENSE-SPEC).
 
-A change here travels up by itself: each project looks for newer versions of what it links to, tests them, and takes them only when every test passes.
+---
 
-```
-eta-protocol ─▶ eta-sender ───▶ ETA, BAE Sender
-     ├────────▶ eta-receiver ─▶ ETA, ODE
-     └────────▶ Lyte OS
-```
-
-```sh
-sh tests/run.sh          # unit tests
-sh tests/decode_test.sh  # the file decoder against the reference flac (needs flac)
-```
-
-Report problems in [ETA's issues](https://github.com/etaaudio/ETA/issues). The code is under the [MIT licence](LICENSE), the specification under its [own terms](docs/LICENSE-SPEC).
+**[Advanced](docs/ADVANCED.md)**: the protocol, the shared code, and its tests.
