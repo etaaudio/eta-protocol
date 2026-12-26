@@ -61,6 +61,29 @@ int main(void)
     int len = eta_ctrl_finish(b);
     assert(eta_validate(b, (size_t)len, 0) == len && eta_tlv_join(b, (size_t)len, ETA_TAG_MISSING, got, sizeof got) == 12 * ETA_AHEAD_HOLES);
     assert(eta_get64(got) == 0 && eta_get32(got + 8) == 1000 && eta_get64(got + 12) == 1010 && eta_get32(got + 20) == 990);
+    /* the sender: limits, holes first, the lost end, silence from the receiver */
+    static eta_ahead_tx t;
+    uint64_t at, ms = 1000000, now = 1000 * ms;
+    uint8_t v[24];
+    eta_ahead_tx_reset(&t, 1000, 500, now);
+    t.end = 5000;
+    for (uint64_t p = 0; p < 500; p += 100) assert(eta_ahead_tx_next(&t, 100, now, &at) == 100 && at == p);
+    assert(!eta_ahead_tx_next(&t, 100, now, &at));                /* 500 past what arrived */
+    eta_ahead_tx_status(&t, 0, 450, now += 100 * ms);
+    eta_put64(v, 450); eta_put32(v + 8, 10); eta_put64(v + 12, 470); eta_put32(v + 20, 1000);
+    eta_ahead_tx_nack(&t, v, 24, now);
+    assert(eta_ahead_tx_next(&t, 100, now, &at) == 10 && at == 450);
+    assert(eta_ahead_tx_next(&t, 100, now, &at) == 30 && at == 470);   /* not past what was sent */
+    assert(eta_ahead_tx_next(&t, 100, now, &at) == 100 && at == 500);
+    eta_ahead_tx_nack(&t, v, 24, now + 100 * ms);
+    assert(t.i == t.n);                                          /* not twice within 200 ms */
+    eta_ahead_tx_status(&t, 0, 1u << 30, now += 100 * ms);
+    assert(t.arrived == 600);                                    /* never more than was sent */
+    while (eta_ahead_tx_next(&t, 100, now, &at)) ;
+    assert(t.next == 1000);                                      /* 1000 past the play position */
+    for (int i = 0; i < 4; i++) eta_ahead_tx_status(&t, 0, 600, now += 100 * ms);
+    assert(eta_ahead_tx_next(&t, 100, now, &at) == 100 && at == 600);   /* the end got lost */
+    assert(!eta_ahead_tx_next(&t, 100, now + 301 * ms, &at));
     printf("ok ahead: %d times full, %d with nothing new, %d in the middle of a hole\n", full, none, split);
     return 0;
 }
