@@ -12,10 +12,11 @@ $CC -O2 common/eta_clock.c tests/test_clock.c -o "$OUT/test_clock" -lm
 $CC -O2 common/eta_sync.c tests/test_sync.c -o "$OUT/test_sync" -lm
 $CC common/eta_proto.c common/eta_format.c tests/test_format.c -o "$OUT/test_format"
 $CC common/eta_proto.c common/eta_format.c common/eta_testsignal.c tests/test_testsignal.c -o "$OUT/test_testsignal"
+$CC common/eta_proto.c tests/test_ahead.c -o "$OUT/test_ahead"
 $CC common/eta_conf.c tests/test_conf.c -o "$OUT/test_conf"
 ${CC%% *} -std=c11 -Wall -Wextra -Werror -I common -fsanitize=thread -g -O1 common/eta_histo.c tests/test_histo.c -o "$OUT/test_histo" -lpthread
 UPD="-I third_party/monocypher -I third_party/sha-2 common/eta_update.c third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c third_party/sha-2/sha-256.c"
 $CC -O1 $UPD tests/test_update.c -o "$OUT/test_update"
 $CC -O1 $UPD tools/eta-mkupdate.c -o "$OUT/eta-mkupdate"
-for t in proto timeline clock sync format testsignal histo conf update; do echo "== $t"; "$OUT/test_$t"; done
+for t in proto ahead timeline clock sync format testsignal histo conf update; do echo "== $t"; "$OUT/test_$t"; done
 sh tests/update_tool.sh "$OUT"

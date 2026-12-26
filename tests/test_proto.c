@@ -198,7 +198,7 @@ static void validation_rules(void)
     p[0] = 'X'; assert(eta_validate(p, 46, 0) == -ETA_EMAGIC); p[0] = ETA_MAGIC0;
     p[2] = 2;   assert(eta_validate(p, 46, 0) == -ETA_EVERSION); p[2] = 1;
     p[3] = 0x00; assert(eta_validate(p, 46, 0) == -ETA_ETYPE);
-    p[3] = ETA_T_NACK; assert(eta_validate(p, 46, 0) == -ETA_ETYPE);
+    p[3] = 0x22; assert(eta_validate(p, 46, 0) == -ETA_ETYPE);
     p[3] = 0x42; assert(eta_validate(p, 46, 0) == -ETA_ETYPE);
     p[3] = ETA_T_HELLO;
     assert(eta_validate(p, 3, 0) == -ETA_EMAGIC);

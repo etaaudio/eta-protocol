@@ -11,9 +11,9 @@ static int check_common(const uint8_t *buf, size_t len)
     case ETA_T_AUDIO: case ETA_T_HELLO: case ETA_T_CAPS: case ETA_T_OPEN:
     case ETA_T_OPEN_OK: case ETA_T_CLOSE: case ETA_T_PROBE: case ETA_T_PROBE_OK: case ETA_T_SET: case ETA_T_SYNC:
     case ETA_T_UPDATE: case ETA_T_UPDATE_STATE:
-    case ETA_T_STATUS: case ETA_T_ERROR:
+    case ETA_T_STATUS: case ETA_T_NACK: case ETA_T_ERROR:
         return 0;
-    default:                       /* 0x00 reserved, NACK not used in v1 */
+    default:                       /* 0x00 reserved */
         return -ETA_ETYPE;
     }
 }
