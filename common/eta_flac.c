@@ -358,8 +358,7 @@ int eta_flac_seek(eta_flac *f, uint64_t frame)
     f->blk_n = f->blk_i = 0;
     while (next_block(f)) {
         if (frame < f->blk_start + f->blk_n) {
-            if (frame < f->blk_start) return -1;   /* only a damaged stream gets here */
-            f->blk_i = (uint32_t)(frame - f->blk_start);
+            if (frame > f->blk_start) f->blk_i = (uint32_t)(frame - f->blk_start);   /* before it: a damaged stream, skipped as in reading */
             return 0;
         }
     }

@@ -142,7 +142,26 @@ static int damage(const char *flac, uint64_t seed)
     const char *err = eta_flac_open(&f, buf, n);
     if (err) die(err);
     uint64_t total = f.total;
+    int32_t *ref = malloc(sizeof *ref * 2 * total), one[2];
+    if (!ref || eta_flac_read(&f, ref, (uint32_t)total) != total) die("reference");
     eta_flac_close(&f);
+    /* one frame damaged: a jump into it goes on right after it, as playing does; every other one is exact */
+    buf[n / 2] ^= 0x10;
+    if ((err = eta_flac_open(&f, buf, n))) die(err);
+    int into = 0;
+    for (uint64_t at = 0; at < total; at += 97) {
+        int no = eta_flac_seek(&f, at);
+        uint64_t goes_on = f.blk_start + f.blk_i;
+        if (no || eta_flac_read(&f, one, 1) != 1 || goes_on < at || goes_on - at > f.max_block || memcmp(one, ref + 2 * goes_on, 8)) {
+            fprintf(stderr, "FAIL %s: seek to %" PRIu64 " with a damaged frame in the file: %s, goes on at %" PRIu64 "\n", flac, at, no ? "refused" : "accepted", goes_on);
+            return 1;
+        }
+        into += goes_on != at;
+    }
+    if (!into) { fprintf(stderr, "FAIL %s: no seek met the damaged frame\n", flac); return 1; }
+    eta_flac_close(&f);
+    free(ref);
+    buf[n / 2] ^= 0x10;
     rng = seed * 0x9E3779B97F4A7C15ull + 7;
     size_t audio = n / 10;   /* leave the header alone: bytes from 10% on */
     for (int k = 0; k < 20; k++) buf[audio + rnd() % (n - audio)] ^= (uint8_t)(1 + rnd() % 255);
