@@ -92,7 +92,7 @@ static inline int eta_shape_run(eta_shape *s, eta_phys p, eta_format w, uint32_t
     if (!s) return eta_convert(p, w, in, out, frames);
     eta_cross *c = &s->cross;
     if (!s->begun || s->rate != rate) {
-        s->begun = true; s->rate = rate; s->mark = 0; s->run = 0; s->still = 0;
+        s->begun = true; s->rate = rate; s->mark = 0; s->run = 0; s->still = 0; s->d.left = 0;
         c->fade = 0;
         if (c->on) { eta_cross_ways(c, rate, c->way); memset(c->low, 0, sizeof c->low); memset(c->ring, 0, sizeof c->ring); c->fade = 1; }
     }
