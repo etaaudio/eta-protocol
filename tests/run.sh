@@ -18,5 +18,7 @@ ${CC%% *} -std=c11 -Wall -Wextra -Werror -I common -fsanitize=thread -g -O1 comm
 UPD="-I third_party/monocypher -I third_party/sha-2 common/eta_update.c third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c third_party/sha-2/sha-256.c"
 $CC -O1 $UPD tests/test_update.c -o "$OUT/test_update"
 $CC -O1 $UPD tools/eta-mkupdate.c -o "$OUT/eta-mkupdate"
-for t in proto ahead timeline clock sync format testsignal histo conf update; do echo "== $t"; "$OUT/test_$t"; done
+# The thread checker can't start where Linux puts programs at more random addresses than it knows (vm.mmap_rnd_bits = 32, usual since 2024): fixed ones for that test
+fixed=; if setarch "$(uname -m)" -R true 2>/dev/null; then fixed="setarch $(uname -m) -R"; fi
+for t in proto ahead timeline clock sync format testsignal histo conf update; do echo "== $t"; if [ $t = histo ]; then $fixed "$OUT/test_$t"; else "$OUT/test_$t"; fi; done
 sh tests/update_tool.sh "$OUT"

@@ -436,7 +436,7 @@ packets_per_cycle = ceil(max_due × bytes_per_frame ÷ sample_payload)
 1.  The sender proposes a size *S* = the smaller of its own MTU and CAPS MAX_PACKET, capped at 8,960.
 2.  It sends a PROBE whose total ETA packet size is exactly *S*, with PROBE_SIZE = *S* and a PAD TLV (repeated if needed) filling the rest.
 3.  A receiver that gets a PROBE with the right magic, from its paired peer or (if unpaired) the sender it just answered, MUST answer PROBE_OK with the same PROBE_SIZE.
-4.  If PROBE_OK doesn't arrive within 200 ms, the sender retries. After 3 tries in total it sets `max_packet` to 1,500 and goes on without probing at 1,500.
+4.  If PROBE_OK doesn't arrive within 200 ms, the sender retries. After 3 tries in total it sets `max_packet` to the smaller of *S* and 1,500 (1,452 on the UDP binding, Section 2.5) and goes on without probing again.
 5.  The agreed `max_packet` stays valid until either side's epoch changes or the link goes down.
 
 ## 9. Errors and versions
@@ -536,7 +536,7 @@ A sender that plays files knows the sound long before it is due. Sent ahead and 
 *   **Paired receiver:**
     *   Has 1 to 8 paired peers. It answers HELLO, PROBE and OPEN only from them; other senders get ERROR `NOT_PAIRED`.
     *   Further senders are paired by a local user action, or as Section 11.3 says, up to 8.
-    *   **One stream at a time.** While a paired peer's stream is open, an OPEN from another paired peer gets ERROR `BUSY`, unless that OPEN carries TAKEOVER (revision 1.7): then the receiver sends ERROR `TAKEN_OVER` to the streaming peer, ends its stream as if it had sent CLOSE, and handles the OPEN. Otherwise the first sender to open keeps the DAC until it sends CLOSE or the stream times out (T_IDLE, Section 12.3).
+    *   **One stream at a time.** While a paired peer's stream is open, an OPEN from another paired peer gets ERROR `BUSY`, unless that OPEN is valid and carries TAKEOVER (revision 1.7): then the receiver sends ERROR `TAKEN_OVER` to the streaming peer, ends its stream as if it had sent CLOSE, and handles the OPEN. An OPEN with TAKEOVER that isn't valid gets its ERROR (Section 9.1) and ends nothing. Otherwise the first sender to open keeps the DAC until it sends CLOSE or the stream times out (T_IDLE, Section 12.3).
     *   **When a sender uses TAKEOVER.** Only on the first OPEN after its audio starts anew: the source device starting, or sound after at least 2 s of digital silence. Never on a retry after TAKEN_OVER or BUSY, so two senders can't take the receiver back and forth. While the receiver is STREAMING from another sender, a sender SHOULD wait for 1.5 s of sound first, so a short sound (a notification) doesn't cut off the other's music; an IDLE receiver it opens at once. Newest audio wins.
     *   **Silence.** A sender SHOULD close its stream after 5 s of nothing but digital silence (all samples zero), so an idle computer doesn't hold the receiver, and open again (with TAKEOVER) when sound returns.
     *   STATUS goes to every paired peer, so waiting senders see the receiver return to IDLE.
@@ -567,7 +567,7 @@ A sender that plays files knows the sound long before it is due. Sent ahead and 
 *   **Same computer:** a sender MAY send HOST_ID in HELLO: 16 bytes derived from the computer's own identifier, the same for every sender on it, and not that identifier itself. A paired receiver stores each peer's HOST_ID with its pairing. A HELLO with a DEVICE_ID no peer has and the HOST_ID of a paired peer is paired at once, as if the user had paired it.
 *   **Waiting senders:** a paired receiver lists, in CAPS to its peers, senders that said HELLO in the last 60 s with a DEVICE_ID and aren't paired (WAITING, at most 4). It sends CAPS to every peer when a sender starts waiting (new, or not heard for 60 s) and when one is paired.
 *   **Letting one in:** a paired sender pairs a waiting sender with SET PAIR_ID. The receiver answers with CAPS to every peer, the new one included; an unknown DEVICE_ID or a full list gets ERROR `BAD_SETTING`. A receiver that ignores SET by local configuration (Section 7.4) ignores PAIR_ID too.
-*   **Pairing everyone (revision 1.12):** a receiver MAY pair every sender that says HELLO while it has room, by local configuration. A sender the user unpairs there one by one SHOULD stay out until someone lets it in. Any computer on the network can then take over the DAC (Section 7.4 and TAKEOVER included), so a receiver SHOULD offer a way to turn it off.
+*   **Pairing everyone (revision 1.12):** a receiver MAY pair every sender that says HELLO while it has room, by local configuration. A sender the user unpairs there one by one SHOULD stay out until someone lets it in, also when it was the last one paired. Any computer on the network can then take over the DAC (Section 7.4 and TAKEOVER included), so a receiver SHOULD offer a way to turn it off.
 *   **Trust:** the first and third rules extend trust from a peer the user already paired; pairing everyone trusts the whole network. None adds authentication: HOST_ID can be copied like DEVICE_ID (Section 14).
 
 ### 11.4 Groups (revision 1.9)
@@ -654,7 +654,7 @@ Timers are in Section 12.3. Any event not listed in a state is ignored. Ignored 
 | STREAMING | STATUS with STATE IDLE, more than 300 ms after OPEN_OK | stop cycle (the receiver ended the stream) | READY |
 | CLOSING | STATUS with STATE IDLE | — | READY |
 | CLOSING | T_CLOSE expired | resend CLOSE | CLOSING |
-| READY, PROBING, OPENING, STREAMING, CLOSING | T_STATUS expired (armed) | stop cycle; hold rate offset | FAULT |
+| READY, PROBING, STREAMING, CLOSING | T_STATUS expired (armed) | stop cycle; hold rate offset | FAULT |
 | FAULT | timer T_HELLO | send HELLO to the paired peer, unicast | FAULT |
 | DISCOVERING, FAULT | another receiver takes the paired one's place (Section 11.5) | pair with it; tell the user | DISCOVERING |
 | FAULT | STATUS or CAPS from paired peer | re-arm T_STATUS | READY |
@@ -668,7 +668,7 @@ Timers are in Section 12.3. Any event not listed in a state is ignored. Ignored 
 | State | Event | Action | Next state |
 |---|---|---|---|
 | any | process start | pick random epoch; load pairing; open DAC | UNPAIRED if no pairing; IDLE, or NO_DAC if no DAC |
-| UNPAIRED | HELLO (version supported) | send CAPS; pair with source MAC | IDLE (or NO_DAC) |
+| UNPAIRED | HELLO (version supported) | send CAPS; pair with source MAC. A sender the user unpaired one by one (Section 11.3) gets ERROR `NOT_PAIRED` instead | IDLE (or NO_DAC); after NOT_PAIRED still UNPAIRED |
 | UNPAIRED | HELLO (no common version) | send ERROR UNSUPPORTED_VERSION | UNPAIRED |
 | IDLE, NO_DAC | HELLO from paired peer | send CAPS | same |
 | IDLE | PROBE from paired peer | send PROBE_OK | IDLE |
@@ -693,7 +693,7 @@ Timers are in Section 12.3. Any event not listed in a state is ignored. Ignored 
 | Timer | Side | Value | Purpose |
 |---|---|---|---|
 | T_HELLO | sender | 1 s | HELLO interval in DISCOVERING and FAULT |
-| T_STATUS | sender | 500 ms | No STATUS for this long means the link is down. Armed only after the first STATUS of a session. A stream sent ahead lives longer (Section 10.4). |
+| T_STATUS | sender | 500 ms | No STATUS for this long means the link is down. Armed only after the first STATUS of a session. It doesn't run in OPENING, for a receiver may send no STATUS while it opens its DAC, and counts afresh from OPEN_OK. A stream sent ahead lives longer (Section 10.4). |
 | T_PROBE | sender | 200 ms | PROBE retry (3 tries in total) |
 | T_OPEN | sender | 200 ms | OPEN retry (5 tries in total) |
 | T_CLOSE | sender | 200 ms | CLOSE retry until STATUS shows IDLE |

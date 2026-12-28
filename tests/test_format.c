@@ -229,6 +229,18 @@ static void shaped(void)
         for (int i = 0; i < N; i += 22) assert(!eta_shape_run(&s, f32 ? ETA_PHYS_F32 : ETA_PHYS_S24_3, ETA_FMT_S24_3LE, 176400, in + i * (f32 ? 8 : 6), b + 6 * i, i + 22 > N ? (uint32_t)(N - i) : 22));
         assert(!memcmp(a, b, N * 6));
     }
+    memset(&s, 0, sizeof s);   /* dither on: a stream that fits is exact from its first frame, whatever the one before was */
+    s.dither = ETA_DITHER_ON;
+    for (int run = 0; run < 2; run++) {
+        for (uint32_t i = 0; i < N * 2; i++) {
+            r = r * 1664525 + 1013904223;
+            float f = run ? (float)((int32_t)r >> 16) / 32768.0f : (float)(int32_t)r / 2147483648.0f;
+            memcpy(in + 4 * i, &f, 4);
+        }
+        s.begun = false;
+        assert(!eta_convert(ETA_PHYS_F32, ETA_FMT_S16_LE, in, a, N) && !eta_shape_run(&s, ETA_PHYS_F32, ETA_FMT_S16_LE, 48000, in, b, N));
+        assert((memcmp(a, b, N * 4) == 0) == run);
+    }
     memset(in, 0, sizeof in); memset(a, 0, sizeof a);   /* silence, and the dither off */
     s.dither = ETA_DITHER_OFF;
     assert(!eta_shape_run(&s, ETA_PHYS_S24_3, ETA_FMT_S24_3LE, 48000, in, b, N) && !memcmp(a, b, N * 6));
