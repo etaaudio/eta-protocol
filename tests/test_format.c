@@ -1,5 +1,6 @@
 /* Design item 57 (format part). SPDX-License-Identifier: MIT
  * Build: cc -std=c11 -Wall -Wextra -Werror -I common common/eta_proto.c common/eta_format.c tests/test_format.c -lm -o /tmp/test_format */
+#include "eta_feed.h"
 #include "eta_format.h"
 #include <assert.h>
 #include <math.h>
@@ -185,6 +186,50 @@ static void dsd_ways(void)
     WAY(ETA_DSD_PCM, 2822400, ETA_DSD_NATIVE, ETA_PHYS_DSD32, 88200);
 }
 
+/* What a sender does on the way: nothing, crossfeed, and never to DSD or DoP. */
+static void shaped(void)
+{
+    enum { N = 4000 };
+    static const struct { eta_phys p; eta_format w; int bi, bo; } K[] = { { ETA_PHYS_S16, ETA_FMT_S16_LE, 4, 4 }, { ETA_PHYS_S24_3, ETA_FMT_S24_3LE, 6, 6 }, { ETA_PHYS_S24_4, ETA_FMT_S24_3LE, 8, 6 },
+        { ETA_PHYS_S32, ETA_FMT_S32_LE, 8, 8 }, { ETA_PHYS_F32, ETA_FMT_S24_3LE, 8, 6 }, { ETA_PHYS_DSD32, ETA_FMT_DSD_U32_BE, 8, 8 } };
+    static uint8_t in[N * 8], a[N * 8], b[N * 8];
+    static eta_shape s;
+    uint32_t r = 1;
+    for (size_t k = 0; k < sizeof K / sizeof *K; k++) {
+        for (uint32_t i = 0; i < N * 2; i++) {
+            r = r * 1664525 + 1013904223;
+            float f = (float)(int32_t)r / 2147483648.0f;
+            if (K[k].p == ETA_PHYS_F32) memcpy(in + 4 * i, &f, 4); else for (int e = 0; e < K[k].bi / 2; e++) in[(int)i * (K[k].bi / 2) + e] = (uint8_t)(r >> (8 + 6 * e));
+        }
+        memset(&s, 0, sizeof s);
+        assert(!eta_convert(K[k].p, K[k].w, in, a, N));
+        assert(!eta_shape_run(&s, K[k].p, K[k].w, 48000, in, b, N) && !memcmp(a, b, (size_t)(N * K[k].bo)));   /* off */
+        s.cross.on = true; s.cross.feed = (eta_feed){ 6, 700, 280 };
+        assert(!eta_shape_run(&s, K[k].p, K[k].w, 48000, in, b, N));
+        assert(!memcmp(a, b, (size_t)(N * K[k].bo)) == (K[k].p == ETA_PHYS_DSD32));
+        s.cross.on = false;
+        assert(!eta_shape_run(&s, K[k].p, K[k].w, 48000, in, b, N) && !memcmp(a + 2000 * K[k].bo, b + 2000 * K[k].bo, (size_t)(1900 * K[k].bo)));   /* off again: gone after 20 ms, and every sample whole */
+    }
+    for (int f32 = 0; f32 < 2; f32++) {   /* DoP, in blocks as small as a cycle's */
+        for (int i = 0; i < N; i++) for (int e = 0; e < 2; e++) {
+            r = r * 1664525 + 1013904223;
+            uint8_t x[3] = { (uint8_t)(r >> 9), (uint8_t)(r >> 17), i & 1 ? 0xFA : 0x05 };
+            float f = (float)(int32_t)((uint32_t)x[0] << 8 | (uint32_t)x[1] << 16 | (uint32_t)x[2] << 24) / 2147483648.0f;
+            memcpy(a + 6 * i + 3 * e, x, 3);
+            if (f32) memcpy(in + 8 * i + 4 * e, &f, 4); else memcpy(in + 6 * i + 3 * e, x, 3);
+        }
+        memset(&s, 0, sizeof s);
+        s.cross.on = true; s.cross.feed = (eta_feed){ 6, 700, 280 };
+        for (int i = 0; i < N; i += 22) assert(!eta_shape_run(&s, f32 ? ETA_PHYS_F32 : ETA_PHYS_S24_3, ETA_FMT_S24_3LE, 176400, in + i * (f32 ? 8 : 6), b + 6 * i, i + 22 > N ? (uint32_t)(N - i) : 22));
+        assert(!memcmp(a, b, N * 6));
+    }
+    memset(in, 0, sizeof in); memset(a, 0, sizeof a);   /* silence, and the dither off */
+    s.dither = ETA_DITHER_OFF;
+    assert(!eta_shape_run(&s, ETA_PHYS_S24_3, ETA_FMT_S24_3LE, 48000, in, b, N) && !memcmp(a, b, N * 6));
+    bool on; eta_feed f;
+    assert(eta_feed_parse("off", &on, &f) && !on && eta_feed_parse("0 0 0", &on, &f) && on && !eta_feed_parse("6 700", &on, &f) && !eta_feed_parse("6 700 9000", &on, &f) && !eta_feed_parse("nan 1 1", &on, &f));
+}
+
 int main(void)
 {
     vectors();
@@ -197,6 +242,8 @@ int main(void)
     dithered();
     printf("ok   dither: bypassed as before, exact sound and DoP untouched, level and noise as they should be, no harmonics, no clipping\n");
     dsd_ways();
-    printf("ok   DSD: as it is, as DoP or as PCM, by what the DAC takes\nall passed\n");
+    printf("ok   DSD: as it is, as DoP or as PCM, by what the DAC takes\n");
+    shaped();
+    printf("ok   crossfeed: off, on, and off again; DSD and DoP untouched\nall passed\n");
     return 0;
 }
