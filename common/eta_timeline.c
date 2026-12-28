@@ -33,28 +33,27 @@ void eta_lap_next(eta_lap *l, int64_t ppb)
 
 void eta_anchor_publish(eta_anchor *a, const eta_lap *l, int64_t ppb)
 {
-    uint32_t s = atomic_load_explicit(&a->seq, memory_order_relaxed);
-    atomic_store_explicit(&a->seq, s + 1, memory_order_relaxed);
+    uint32_t s = atomic_load_explicit(&a->seq, memory_order_relaxed) | 1;   /* odd already: the last writer's process ended halfway */
+    atomic_store_explicit(&a->seq, s, memory_order_relaxed);
     atomic_thread_fence(memory_order_release);
     atomic_store_explicit(&a->sample, l->sample, memory_order_relaxed);
     atomic_store_explicit(&a->host, l->host, memory_order_relaxed);
     atomic_store_explicit(&a->ppb, ppb, memory_order_relaxed);
-    atomic_store_explicit(&a->seq, s + 2, memory_order_release);
+    atomic_store_explicit(&a->seq, s + 1, memory_order_release);
 }
 
 eta_anchor_val eta_anchor_read(const eta_anchor *a)
 {
     eta_anchor_val v;
-    uint32_t s1, s2;
-    do {
-        s1 = atomic_load_explicit(&a->seq, memory_order_acquire);
+    for (int tries = 0; tries < 1000; tries++) {   /* a write takes nanoseconds */
+        uint32_t s = atomic_load_explicit(&a->seq, memory_order_acquire);
         v.sample = atomic_load_explicit(&a->sample, memory_order_relaxed);
         v.host   = atomic_load_explicit(&a->host, memory_order_relaxed);
         v.ppb    = atomic_load_explicit(&a->ppb, memory_order_relaxed);
         atomic_thread_fence(memory_order_acquire);
-        s2 = atomic_load_explicit(&a->seq, memory_order_relaxed);
-    } while ((s1 & 1) || s1 != s2);
-    return v;
+        if (!(s & 1) && s == atomic_load_explicit(&a->seq, memory_order_relaxed)) return v;
+    }
+    return (eta_anchor_val){ 0 };
 }
 
 /* frames = dt_ticks * numer/denom * 1e-9 * rate * (1e9 + ppb) * 1e-9 */
