@@ -55,7 +55,7 @@ int eta_convert_dithered(eta_dither *d, eta_phys p, eta_format w, const uint8_t 
 
 /* How DSD goes to a DAC: as it is, as DoP, or made into PCM (eta_decode.h). */
 enum { ETA_DSD_AUTO, ETA_DSD_NATIVE, ETA_DSD_DOP, ETA_DSD_PCM };
-/* DSD at this word rate (the DSD rate / 32), to a DAC with these caps: as asked if it takes that, else PCM. Auto: as it is, else DoP, else PCM.
+/* DSD at this word rate (the DSD rate / 32), to a DAC with these caps: as asked if it takes that, else PCM. Auto: as it is, else PCM; never DoP, as no DAC says whether it knows it.
  * *p and *rate: what is sent. 0: the DAC takes none of them. */
 int eta_dsd_way(int asked, uint32_t word_rate, const eta_caps *caps, eta_phys *p, uint32_t *rate);
 
