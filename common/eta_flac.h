@@ -32,7 +32,7 @@ const char *eta_flac_open(eta_flac *f, const uint8_t *buf, size_t size);
  * Fewer only at the end of the file. */
 uint32_t eta_flac_read(eta_flac *f, int32_t *out, uint32_t frames);
 
-/* Go to `frame` (0 = start). 0, or -1 when it's past the end. */
+/* Go to `frame` (0 = start); in a damaged part, to what comes right after it. 0, or -1 when it's past the end. */
 int eta_flac_seek(eta_flac *f, uint64_t frame);
 
 void eta_flac_close(eta_flac *f);

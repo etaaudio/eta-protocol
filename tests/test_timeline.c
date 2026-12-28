@@ -150,8 +150,30 @@ static void split(void)
     }
 }
 
+/* The plug-in's process can end in the middle of a write: whoever reads must not wait for it for ever, and what is published after that counts. */
+static void half_written(void)
+{
+    eta_anchor a = { 0 };
+    eta_lap l;
+    eta_lap_init(&l, 1000, 12000, 48000, tbs[1]);
+    eta_anchor_publish(&a, &l, 7);
+    eta_anchor_val v = eta_anchor_read(&a);
+    assert(v.host == 1000 && v.sample == 0 && v.ppb == 7);
+    atomic_fetch_add(&a.seq, 1);   /* it begins the next one, and is gone */
+    v = eta_anchor_read(&a);
+    assert(!v.host);
+    for (int i = 0; i < 3; i++) {
+        eta_lap_next(&l, 7);
+        eta_anchor_publish(&a, &l, 7);
+        v = eta_anchor_read(&a);
+        assert(v.host == l.host && v.sample == l.sample && v.ppb == 7);
+    }
+}
+
 int main(void)
 {
+    half_written();
+    printf("ok   an anchor written halfway\n");
     edge_cases();
     pacing_table();
     split();

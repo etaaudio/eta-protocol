@@ -85,7 +85,7 @@ eta_dec_kind eta_dec_sniff(const uint8_t *b, size_t n)
 #ifndef PIECE   /* the test has its own */
 #define PIECE ((size_t)1 << 20)
 #define ROOM  mem_room()
-#define GIVE_UP 10000            /* ms */
+#define GIVE_UP 10000            /* ms without an answer */
 #endif
 #define BEHIND  (8 * PIECE)
 #define AHEAD   (120 * PIECE)
@@ -109,7 +109,7 @@ struct part {
     uint8_t *ram;
     size_t size, lo, hi, at;
     int fd;
-    bool quit, failed;
+    bool quit, failed;       /* failed: the file gives nothing for GIVE_UP. What is loaded still plays, then the song ends, unless reading works again by then */
 };
 
 #ifdef _WIN32
@@ -118,6 +118,7 @@ static bool mem_get(uint8_t *p, size_t n) { return VirtualAlloc(p, n, MEM_COMMIT
 static void mem_drop(uint8_t *p, size_t n) { if (n) VirtualFree(p, n, MEM_DECOMMIT); }
 static void mem_free(uint8_t *p, size_t n) { (void)n; VirtualFree(p, 0, MEM_RELEASE); }
 static uint64_t mem_room(void) { MEMORYSTATUSEX m = { .dwLength = sizeof m }; return GlobalMemoryStatusEx(&m) ? m.ullAvailPhys : UINT64_MAX; }
+static uint64_t now_ms(void) { return GetTickCount64(); }
 static uint64_t file_size(int fd) { long long n = _filelengthi64(fd); return n < 0 ? 0 : (uint64_t)n; }
 static long read_at(int fd, uint8_t *to, size_t n, uint64_t at)
 {
@@ -148,6 +149,7 @@ static uint64_t mem_room(void)
 #endif
 }
 static void mem_free(uint8_t *p, size_t n) { munmap(p, n); }
+static uint64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000; }
 static uint64_t file_size(int fd) { struct stat st; return fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 0 ? 0 : (uint64_t)st.st_size; }
 static long read_at(int fd, uint8_t *to, size_t n, uint64_t at) { return (long)pread(fd, to, n, (off_t)at); }
 #endif
@@ -167,7 +169,8 @@ static void part_free(part *p)
 
 static void part_run(part *p)
 {
-    int bad = 0;   /* ms without an answer */
+    bool bad = false;   /* the last read gave nothing, */
+    uint64_t since = 0; /* and when the first of those in a row began */
     part_lock(p);
     while (!p->quit) {
         size_t keep = p->at > BEHIND ? (p->at - BEHIND) / PIECE * PIECE : 0;
@@ -177,16 +180,17 @@ static void part_run(part *p)
             p->lo = p->hi = p->at / PIECE * PIECE;
         } else if (keep > p->lo) end = p->lo = keep;
         size_t n = p->size - p->hi < PIECE ? p->size - p->hi : PIECE, to = p->hi;
-        if (!n || p->hi >= p->at + AHEAD || p->failed) n = 0;
+        if (p->hi >= p->at + AHEAD) n = 0;
         part_unlock(p);
         mem_drop(p->ram + old, end - old);
         if (!n) { part_nap(20); part_lock(p); continue; }
         size_t got = 0;
+        if (!bad) since = now_ms();
         for (long r = 1; mem_get(p->ram + to, n) && got < n && (r = read_at(p->fd, p->ram + to + got, n - got, to + got)) > 0;) got += (size_t)r;
-        if (got < n) { part_nap(100); bad += 100; } else bad = 0;
+        if ((bad = got < n)) part_nap(100);
         part_lock(p);
-        if (got == n) p->hi = to + n;
-        if (bad >= GIVE_UP) p->failed = true;   /* the song ends here */
+        if (!bad) p->hi = to + n;
+        p->failed = bad && now_ms() - since >= GIVE_UP;
     }
     part_unlock(p);
     part_free(p);
@@ -552,9 +556,11 @@ eta_dec *eta_dec_open_part(int fd, eta_phys *phys, uint32_t *rate, uint64_t *fra
 /* The place in the file where channel byte `c` is, or the end of its block. */
 static size_t place(const eta_dec *d, uint64_t c) { return (size_t)(d->data - d->ram) + (size_t)(d->kind == ETA_DEC_DFF ? c * 2 : c / d->block * d->block * 2); }
 
-uint32_t eta_dec_ready(eta_dec *d)
+/* gone: the file gives nothing any more. From the same look as what is ready, as it can end any moment. */
+static uint32_t ready_now(eta_dec *d, bool *gone)
 {
     part *p = d->part;
+    *gone = false;
     if (!p) return UINT32_MAX;
     uint64_t from = d->pos * 4 / (d->dop ? 2 : 1), reach = 0;   /* bytes of a channel: where the next frame begins, and how far it reaches back */
     if (d->low) {
@@ -565,17 +571,20 @@ uint32_t eta_dec_ready(eta_dec *d)
     part_lock(p);
     p->at = at < p->size ? at : p->size;
     size_t lo = p->lo, hi = p->hi;
-    bool all = hi == p->size && at >= lo, failed = p->failed && !all;
+    bool all = hi == p->size && at >= lo;
+    *gone = p->failed && !all;
     part_unlock(p);
     if (all) return UINT32_MAX;
     size_t data = (size_t)(d->data - d->ram);
-    if (at < lo || hi <= data) return failed ? UINT32_MAX : 0;
+    if (at < lo || hi <= data) return *gone ? UINT32_MAX : 0;
     uint64_t c = (hi - data) / 2, can;   /* bytes of a channel that are there */
     if (d->kind == ETA_DEC_DSF) c = c / d->block * d->block;
     if (!d->low) can = c / 4 * (d->dop ? 2 : 1);
     else can = c < reach ? 0 : (c - reach) / (d->step * (d->half ? 2 : 1)) + 1;
-    return can <= d->pos ? failed ? UINT32_MAX : 0 : can - d->pos < UINT32_MAX ? (uint32_t)(can - d->pos) : UINT32_MAX - 1;
+    return can <= d->pos ? *gone ? UINT32_MAX : 0 : can - d->pos < UINT32_MAX ? (uint32_t)(can - d->pos) : UINT32_MAX - 1;
 }
+
+uint32_t eta_dec_ready(eta_dec *d) { bool gone; return ready_now(d, &gone); }
 
 /* Silence as this file's frames, n of them. */
 static void silence(eta_dec *d, uint8_t *o, uint32_t n)
@@ -604,10 +613,8 @@ uint32_t eta_dec_read(eta_dec *d, uint8_t *out, uint32_t frames)
     if (!d->part) return read_there(d, out, frames);
     uint32_t done = 0;
     if (d->gap && (d->quiet & 1) && frames) { silence(d, out, 1); done = 1; }   /* DoP's markers go on in turn */
-    uint32_t ready = eta_dec_ready(d), n = frames - done;
-    part_lock(d->part);
-    bool failed = d->part->failed;
-    part_unlock(d->part);
+    bool failed;
+    uint32_t ready = ready_now(d, &failed), n = frames - done;
     if (failed) return ready == UINT32_MAX ? done : done + read_there(d, out + (size_t)done * d->bpf, n < ready ? n : ready);   /* what there is, then the end */
     if (d->gap && ready >= d->word_rate / 2) { d->gap = false; d->quiet = 0; }   /* not in crumbs */
     if (!d->gap) {

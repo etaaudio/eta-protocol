@@ -43,7 +43,7 @@ void eta_lap_next(eta_lap *l, int64_t ppb);
 /* Writer: publish the lap's start and the ppb it runs at. Single writer. */
 void eta_anchor_publish(eta_anchor *a, const eta_lap *l, int64_t ppb);
 
-/* Reader: a consistent copy, retrying while a write is in progress. */
+/* Reader: a consistent copy, retrying while a write is in progress. host 0: no timeline, also when a write stays unfinished (its process is gone). */
 eta_anchor_val eta_anchor_read(const eta_anchor *a);
 
 /* Timeline position at host time now. Signed: now may be before a.host. */
