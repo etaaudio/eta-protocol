@@ -6,6 +6,7 @@
  *   test_decode check <file.flac> <ref.raw>                        decode: every sample exact, also after seeks
  *   test_decode damage <file.flac> <seed>                          flip bytes: no crash, decoding carries on
  *   test_decode pcm <file> <ref.raw> <bits>                        eta_dec (FLAC, WAV, AIFF): ETA's format, exact
+ *   test_decode topcm                                              eta_dec: DSD as PCM: levels, nothing folded back, seeks
  *   test_decode dsd <eta-mkfile>                                   eta_dec (DSF, DFF): the exact DSD words, and DoP
  *   test_decode refuse <file>                                      eta_dec refuses it (float, mono, ...)
  *
@@ -255,8 +256,78 @@ static int dsd(const char *mk)
     return 0;
 }
 
+/* A tone as DSD (a plain modulator of the second order), as PCM again */
+static double part(const uint8_t *g, uint32_t w, uint32_t n, double hz, uint32_t rate)
+{
+    double a = 0, b = 0, sum = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t u = 0;
+        for (uint32_t k = 0; k < w; k++) u |= (uint32_t)g[2 * w * i + k] << (32 - 8 * w + 8 * k);
+        double x = (int32_t)u / 2147483648.0, t = 2 * 3.14159265358979323846 * hz * i / rate, h = 0.5 - 0.5 * cos(2 * 3.14159265358979323846 * (i + 0.5) / n);
+        a += h * x * cos(t); b += h * x * sin(t); sum += h;
+    }
+    return 20 * log10(2 * sqrt(a * a + b * b) / sum + 1e-12);
+}
+static int to_pcm(void)
+{
+    enum { SKIP = 4096 };
+    for (int kind = 0; kind < 3; kind++)          /* DSF with either bit first, DFF */
+        for (uint32_t fs = 2822400; fs <= 12288000; fs = fs == 2822400 ? 11289600 : fs == 11289600 ? 12288000 : 99999999)
+            for (int form = 0; form < 4; form++) {
+                uint32_t bytes = fs / 8 / 4 / 4096 * 4096, base = fs % 48000 ? 44100 : 48000, rate = form & 1 ? base : 2 * base, w = form & 2 ? 2 : 3;
+                eta_phys p = w == 2 ? ETA_PHYS_S16 : ETA_PHYS_S24_3, ph;
+                size_t head = kind == 2 ? 16 + 12 + 4 + 16 + 16 + 24 + 12 : 92;
+                uint8_t *f = calloc(1, head + 2 * bytes);
+                if (!f) die("memory");
+                #define LE(at, v, n) for (int q_ = 0; q_ < (n); q_++) f[(at) + q_] = (uint8_t)((uint64_t)(v) >> 8 * q_)
+                #define BE(at, v, n) for (int q_ = 0; q_ < (n); q_++) f[(at) + q_] = (uint8_t)((uint64_t)(v) >> 8 * ((n) - 1 - q_))
+                if (kind < 2) {
+                    memcpy(f, "DSD ", 4); LE(4, 28, 8); memcpy(f + 28, "fmt ", 4); LE(32, 52, 8); LE(40, 1, 4); LE(48, 2, 4); LE(52, 2, 4); LE(56, fs, 4);
+                    LE(60, kind ? 8 : 1, 4); LE(64, (uint64_t)bytes * 8, 8); LE(72, 4096, 4); memcpy(f + 80, "data", 4); LE(84, 12 + 2 * (uint64_t)bytes, 8);
+                } else {
+                    memcpy(f, "FRM8", 4); memcpy(f + 12, "DSD ", 4); memcpy(f + 16, "PROP", 4); BE(20, 60, 8); memcpy(f + 28, "SND ", 4);
+                    memcpy(f + 32, "FS  ", 4); BE(36, 4, 8); BE(44, fs, 4); memcpy(f + 48, "CHNL", 4); BE(52, 4, 8); BE(60, 2, 2);
+                    memcpy(f + 64, "CMPR", 4); BE(68, 12, 8); memcpy(f + 76, "DSD ", 4); memcpy(f + 88, "DSD ", 4); BE(92, 2 * (uint64_t)bytes, 8);
+                }
+                /* left: 1 kHz at -12 dB and 30 kHz at -20, which 44.1 kHz can't hold; right: 19 kHz at -12 dB */
+                for (int c = 0; c < 2; c++) {
+                    double i1 = 0, i2 = 0;
+                    for (uint32_t i = 0; i < bytes * 8; i++) {
+                        double t = 2 * 3.14159265358979323846 * i / fs, x = c ? 0.25 * sin(19000 * t) : 0.25 * sin(1000 * t) + 0.1 * sin(30000 * t), y = i2 >= 0 ? 1 : -1;
+                        i1 += x - y; i2 += i1 - y;
+                        uint32_t k = i / 8, bit = kind ? 7 - i % 8 : i % 8;
+                        if (y > 0) f[kind == 2 ? head + 2 * k + (uint32_t)c : head + k / 4096 * 8192 + (uint32_t)c * 4096 + k % 4096] |= (uint8_t)(1 << bit);
+                    }
+                }
+                uint32_t r;
+                uint64_t nf;
+                const char *err;
+                eta_dec *d = eta_dec_open(f, head + 2 * bytes, &ph, &r, &nf, &err);
+                if (!d) { fprintf(stderr, "FAIL DSD to PCM: %s\n", err); return 1; }
+                if (eta_dec_set_pcm(d, p, 32000, false) || !eta_dec_set_pcm(d, p, rate, form == 2)) die("DSD to PCM");
+                uint32_t n = (uint32_t)(nf * rate / r), got;
+                uint8_t *g = malloc((n + 9) * 2 * w), *g1 = malloc(2 * w * 100);
+                if (!g || !g1) die("memory");
+                if ((got = eta_dec_read(d, g, n + 9)) != n) { fprintf(stderr, "FAIL DSD to PCM: %u frames, not %u\n", got, n); return 1; }
+                const uint8_t *m = g + 2 * w * SKIP / 8;
+                uint32_t len = n - SKIP / 4;
+                double one = part(m, w, len, 1000, rate), high = part(m + w, w, len, 19000, rate), up = rate == base ? -200 : part(m, w, len, 30000, rate), most = -200;
+                for (double hz = 2500; hz < 20000; hz += 100) { double v = part(m, w, len, hz, rate); if (v > most) most = v; }   /* 30 kHz would come back at 14.1 (18) */
+                if (fabs(one + 12.04) > 0.02 || fabs(high + 12.04) > 0.02 || (rate != base && fabs(up + 20) > 3) || most > -98) {
+                    fprintf(stderr, "FAIL DSD to PCM, kind %d, %u to %u Hz, %u bits: 1 kHz %.2f, 19 kHz %.2f, 30 kHz %.2f, others %.1f dB\n", kind, fs, rate, 8 * w, one, high, up, most);
+                    return 1;
+                }
+                if (form != 2) for (uint32_t at = n - 100, j = 0; j < 40; j++, at = (at * 7919u + 13) % (n - 100))   /* from anywhere the same */
+                    if (eta_dec_seek(d, at) || eta_dec_read(d, g1, 100) != 100 || memcmp(g1, g + 2 * w * (size_t)at, 200 * w)) { fprintf(stderr, "FAIL DSD to PCM: from frame %u\n", at); return 1; }
+                free(g); free(g1);
+                eta_dec_close(d);
+            }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "topcm")) return to_pcm();
     if (argc == 5 && !strcmp(argv[1], "pcm")) return pcm(argv[2], argv[3], atoi(argv[4]));
     if (argc == 3 && !strcmp(argv[1], "dsd")) return dsd(argv[2]);
     if (argc == 3 && !strcmp(argv[1], "refuse")) return refuse(argv[2]);

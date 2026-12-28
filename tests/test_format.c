@@ -1,7 +1,8 @@
 /* Design item 57 (format part). SPDX-License-Identifier: MIT
- * Build: cc -std=c11 -Wall -Wextra -Werror -I common common/eta_proto.c common/eta_format.c tests/test_format.c -o /tmp/test_format */
+ * Build: cc -std=c11 -Wall -Wextra -Werror -I common common/eta_proto.c common/eta_format.c tests/test_format.c -lm -o /tmp/test_format */
 #include "eta_format.h"
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -97,6 +98,93 @@ static void preference(void)
     assert(eta_convert(ETA_PHYS_S16, ETA_FMT_DSD_U32_BE, b, o, 1) == -ETA_EFORMAT);
 }
 
+/* How much of a tone (k periods in n) is in x: its amplitude */
+static double tone(const double *x, int n, int k)
+{
+    double a = 0, b = 0;
+    for (int i = 0; i < n; i++) { double t = 2 * 3.14159265358979323846 * k * (i % n) / n; a += x[i] * cos(t); b += x[i] * sin(t); }
+    return 2 * sqrt(a * a + b * b) / n;
+}
+
+static void dithered(void)
+{
+    enum { N = 65536 };
+    static const eta_format wires[] = { ETA_FMT_S16_LE, ETA_FMT_S24_3LE, ETA_FMT_S24_LE, ETA_FMT_S32_LE };
+    static float f[2 * N];
+    static uint8_t a[8 * N], b[8 * N];
+    static double x[N];
+    const uint8_t *in = (const uint8_t *)f;
+    uint32_t r = 1;
+    for (int w = 0; w < 4; w++) {
+        eta_format to = wires[w];
+        double step = to == ETA_FMT_S16_LE ? 32768 : 8388608;
+        size_t size = N * (size_t)eta_bytes_per_frame(to);
+        #define SAME(d) (assert(!eta_convert(ETA_PHYS_F32, to, in, a, N) && !eta_convert_dithered(d, ETA_PHYS_F32, to, in, b, N)), !memcmp(a, b, size))
+        /* bypassed: byte for byte what it was, whatever comes, also NaN and infinity */
+        for (int i = 0; i < 2 * N; i++) { r = r * 1664525 + 1013904223; memcpy(&f[i], &r, 4); }
+        assert(SAME(NULL));
+        /* sound that fits as it is stays exact, and silence */
+        eta_dither d = { 0 };
+        for (int i = 0; i < 2 * N; i++) { r = r * 1664525 + 1013904223; f[i] = (float)((int32_t)r >> (to == ETA_FMT_S16_LE ? 16 : 8)) / (float)step; }
+        assert(SAME(&d));
+        memset(f, 0, sizeof f);
+        assert(SAME(&d) && !d.left);
+        /* DoP as float, right after sound that is dithered */
+        if (to != ETA_FMT_S16_LE) {
+            for (int i = 0; i < 2 * N; i++) { r = r * 1664525 + 1013904223; f[i] = (float)((int32_t)((i / 2 % 2 ? 0xFA000000u : 0x05000000u) | (r >> 8 & 0xFFFF00u)) >> 8) / (float)step; }
+            d.left = ETA_DITHER_REST;
+            assert(SAME(&d));
+        }
+        /* a tone of 0.4 steps: gone without dither; with it there at its level, no harmonics, and the noise is 1/4 step^2, as two dice and rounding give */
+        for (int i = 0; i < 2 * N; i++) f[i] = (float)(0.4 * sin(2 * 3.14159265358979323846 * 100 * (i / 2) / N) / step);
+        d = (eta_dither){ 0 };
+        assert(!eta_convert_dithered(&d, ETA_PHYS_F32, to, in, b, N));
+        double noise = 0;
+        for (int i = 0; i < N; i++) {
+            uint32_t bytes = eta_bytes_per_frame(to) / 2, u = 0;
+            for (uint32_t k = 0; k < bytes; k++) u |= (uint32_t)b[2 * bytes * (uint32_t)i + k] << 8 * k;
+            x[i] = to == ETA_FMT_S16_LE ? (int16_t)u : to == ETA_FMT_S32_LE ? (int32_t)u / 256 : (int32_t)(u << 8) / 256;
+            noise += (x[i] - f[2 * i] * step) * (x[i] - f[2 * i] * step) / N;
+        }
+        assert(fabs(tone(x, N, 100) - 0.4) < 0.015 && fabs(noise - 0.25) < 0.01);
+        for (int k = 2; k < 10; k++) assert(tone(x, N, 100 * k) < 0.012);
+        /* full scale and over it: no step past the end */
+        for (int i = 0; i < 2 * N; i++) f[i] = (i & 1 ? -1.0f : 1.0f) * (i % 7 ? 0.99999994f : 1.7f);
+        assert(!eta_convert_dithered(&d, ETA_PHYS_F32, to, in, b, N));
+        for (int i = 0; i < 2 * N; i++) {
+            uint32_t bytes = eta_bytes_per_frame(to) / 2;
+            uint8_t high = b[bytes * (uint32_t)i + (to == ETA_FMT_S24_LE ? 2 : bytes - 1)];
+            assert(high == (i & 1 ? 0x80 : 0x7F));
+        }
+        /* then silence is silent again */
+        memset(f, 0, sizeof f);
+        assert(!eta_convert_dithered(&d, ETA_PHYS_F32, to, in, b, N) && !d.left);
+        for (size_t i = ETA_DITHER_REST * (size_t)eta_bytes_per_frame(to); i < size; i++) assert(!b[i]);
+    }
+}
+
+static void dsd_ways(void)
+{
+    eta_phys p;
+    uint32_t r;
+    #define WAY(asked, dsd, want, phys, rate) assert(eta_dsd_way(asked, (dsd) / 32, &c, &p, &r) == want && p == phys && r == rate)
+    eta_caps c = { 3, { { ETA_FMT_S32_LE, 44100 }, { ETA_FMT_S32_LE, 88200 }, { ETA_FMT_S32_LE, 192000 } } };
+    WAY(ETA_DSD_AUTO, 2822400, ETA_DSD_PCM, ETA_PHYS_S24_3, 88200);   /* DSD64 to a DAC up to 88.2 kHz */
+    WAY(ETA_DSD_NATIVE, 11289600, ETA_DSD_PCM, ETA_PHYS_S24_3, 88200);
+    WAY(ETA_DSD_DOP, 11289600, ETA_DSD_PCM, ETA_PHYS_S24_3, 88200);
+    WAY(ETA_DSD_AUTO, 3072000, ETA_DSD_DOP, ETA_PHYS_S24_3, 192000);
+    assert(!eta_dsd_way(ETA_DSD_AUTO, 6144000 / 32, &c, &p, &r));     /* 48 kHz's kind, and no 48 or 96 */
+    ADD(ETA_FMT_S32_LE, 176400); ADD(ETA_FMT_DSD_U32_BE, 88200);
+    WAY(ETA_DSD_AUTO, 2822400, ETA_DSD_NATIVE, ETA_PHYS_DSD32, 88200);
+    WAY(ETA_DSD_DOP, 2822400, ETA_DSD_DOP, ETA_PHYS_S24_3, 176400);
+    WAY(ETA_DSD_PCM, 2822400, ETA_DSD_PCM, ETA_PHYS_S24_3, 88200);
+    WAY(ETA_DSD_AUTO, 5644800, ETA_DSD_PCM, ETA_PHYS_S24_3, 88200);   /* one step above what it takes */
+    c = (eta_caps){ 1, { { ETA_FMT_S16_LE, 44100 } } };
+    WAY(ETA_DSD_AUTO, 2822400, ETA_DSD_PCM, ETA_PHYS_S16, 44100);
+    c = (eta_caps){ 1, { { ETA_FMT_DSD_U32_BE, 88200 } } };
+    WAY(ETA_DSD_PCM, 2822400, ETA_DSD_NATIVE, ETA_PHYS_DSD32, 88200);
+}
+
 int main(void)
 {
     vectors();
@@ -105,6 +193,10 @@ int main(void)
     exhaustive();
     printf("ok   every 16-bit value, 24-bit sweep\n");
     preference();
-    printf("ok   preference table, lossy pairs refused\nall passed\n");
+    printf("ok   preference table, lossy pairs refused\n");
+    dithered();
+    printf("ok   dither: bypassed as before, exact sound and DoP untouched, level and noise as they should be, no harmonics, no clipping\n");
+    dsd_ways();
+    printf("ok   DSD: as it is, as DoP or as PCM, by what the DAC takes\nall passed\n");
     return 0;
 }
