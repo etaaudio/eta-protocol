@@ -33,6 +33,8 @@ echo "ok   FLAC: $n files bit-exact with seeks; damaged and truncated files surv
 echo "ok   FLAC, WAV and AIFF at 8, 12, 16, 20, 24 and 32 bits come out in ETA's format, exact"
 "$t" dsd "$T/eta-mkfile" || { echo "decode_test: FAILED DSD"; exit 1; }
 echo "ok   DSF and DFF (DSD64, DSD128): the exact DSD words, and DoP"
+"$t" topcm || { echo "decode_test: FAILED DSD to PCM"; exit 1; }
+echo "ok   DSD64 and DSD256 as PCM, 24 and 16 bits: levels, nothing folded back, seeks"
 # float: a 32-bit extensible WAV whose subformat says float; mono: a one-channel FLAC
 "$t" make 32 1000 1 "$T/f.wav" "$T/f.raw"
 printf '\003' | dd of="$T/f.wav" bs=1 seek=44 conv=notrunc 2>/dev/null

@@ -2,9 +2,12 @@
  * The DSD readers came from mac/Daemon/decode.c, which now uses them. */
 #include "eta_decode.h"
 #include "eta_flac.h"
+#include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+
+enum { HALF = 84 };   /* the second low-pass: 2 * HALF + 1 taps */
 
 struct eta_dec {
     eta_dec_kind kind;
@@ -20,6 +23,14 @@ struct eta_dec {
     uint32_t block;
     bool lsb_first;          /* DSF with 1 bit per sample: each byte's oldest bit is its LSB */
     bool dop;                /* DoP: 24-bit PCM frames at twice the word rate; pos and frames count them */
+    /* PCM from DSD: a low-pass by the byte (low[k * 256 + byte]: what the k-th of its nb bytes adds) gives twice 44.1 or 48 kHz; pos and frames count what comes out */
+    float *low;
+    uint32_t word_rate, nb, step;   /* step: bytes of a channel from one frame of that to the next */
+    uint64_t bytes;          /* of a channel */
+    bool half, dither;       /* half: down to 44.1 or 48 kHz with a second low-pass, over the last frames of the first */
+    double low2[HALF + 1], mid[256][2];
+    int64_t mid_to;          /* mid has the frames before this one */
+    uint64_t dice;
     eta_flac flac;
     uint32_t shift;          /* FLAC: left-justify into the container */
 };
@@ -217,6 +228,89 @@ static void dsd_frame(const eta_dec *d, uint64_t f, uint8_t *out)
         }
 }
 
+/* A windowed sinc (Kaiser, 120 dB), t samples from its middle: cut: its middle in parts of the rate, half: where it ends */
+static double bessel(double x) { double s = 1, t = 1; for (int k = 1; t > s * 1e-17; k++) { t *= x / (2 * k) * (x / (2 * k)); s += t; } return s; }
+static double sinc(double t, double cut, double half)
+{
+    const double PI = 3.14159265358979323846, u = t / half, x = 2 * PI * cut * t;
+    return u * u >= 1 ? 0 : (fabs(x) < 1e-12 ? 1 : sin(x) / x) * bessel(0.1102 * (120 - 8.7) * sqrt(1 - u * u));
+}
+
+bool eta_dec_set_pcm(eta_dec *d, eta_phys p, uint32_t rate, bool dither)
+{
+    if ((d->kind != ETA_DEC_DSF && d->kind != ETA_DEC_DFF) || d->dop || d->low || (p != ETA_PHYS_S24_3 && p != ETA_PHYS_S16)) return false;
+    uint32_t base = d->word_rate % 48000 ? 44100 : 48000, step = d->word_rate / (2 * base) * 4;
+    if (!step || d->word_rate % (2 * base) || (rate != base && rate != 2 * base)) return false;
+    /* flat to 20 kHz, nothing above 44.1 (48): DSD's own noise is up there */
+    double fs = d->word_rate * 32.0, wide = (base - 20000) / fs, cut = (base + 20000) / 2.0 / fs, sum = 0;
+    uint32_t nb = (uint32_t)(112 / (2.285 * 6.283185307 * wide) / 8 / 2 + 1) * 2, n = nb * 8;
+    double *h = malloc(n * sizeof *h);
+    if (!h || !(d->low = malloc((size_t)nb * 256 * sizeof *d->low))) { free(h); return false; }
+    for (uint32_t i = 0; i < n; i++) sum += h[i] = sinc(i - (n - 1) / 2.0, cut, n / 2.0);
+    for (uint32_t k = 0; k < nb; k++)
+        for (uint32_t b = 0; b < 256; b++) {   /* a byte as the file has it */
+            double v = 0;
+            for (uint32_t j = 0; j < 8; j++) v += (b >> (d->lsb_first ? j : 7 - j) & 1 ? 1 : -1) * h[8 * k + j];
+            d->low[(size_t)k * 256 + b] = (float)(v / sum);
+        }
+    free(h);
+    d->nb = nb;
+    d->step = step;
+    d->bytes = d->frames * 4;
+    d->half = rate == base;
+    d->mid_to = INT64_MIN;   /* nothing in mid yet */
+    d->dither = dither;
+    if (d->half) {   /* flat to 20 kHz; what is above 24.1 (28) is gone, so nothing comes back below 20 */
+        sum = 0;
+        for (int k = 0; k <= HALF; k++) sum += (k ? 2 : 1) * (d->low2[k] = sinc(k, 0.25, HALF + 1));
+        for (int k = 0; k <= HALF; k++) d->low2[k] /= sum;
+        step *= 2;
+    }
+    d->frames = d->bytes / step;
+    d->pos = d->pos * 4 / step;
+    d->bpf = p == ETA_PHYS_S16 ? 4 : 6;
+    return true;
+}
+
+/* Frame n of the first low-pass. Beyond the file's beginning and end it is mirrored: there the level stays, and nothing clicks. */
+static void low_frame(const eta_dec *d, int64_t n, double s[2])
+{
+    int64_t from = n * d->step - d->nb / 2, all = (int64_t)d->bytes;
+    bool inside = from >= 0 && from + d->nb <= all;
+    for (uint32_t ch = 0; ch < 2; ch++) {
+        double v = 0;
+        for (int64_t k = 0; k < d->nb;) {
+            int64_t at = from + k, to = inside ? d->nb : k + 1;
+            if (at < 0) at = -1 - at;
+            if (at >= all) at = 2 * all - 1 - at;
+            if (at < 0 || at >= all) { k++; continue; }   /* a file shorter than the low-pass */
+            uint64_t i = (uint64_t)at;
+            const uint8_t *b = d->data + 2 * i + ch;
+            uint32_t apart = 2;
+            if (d->kind == ETA_DEC_DSF) {   /* as far as this block goes */
+                uint32_t in = (uint32_t)(i % d->block);
+                b = d->data + (i - in) * 2 + (uint64_t)ch * d->block + in;
+                apart = 1;
+                if (to - k > d->block - in) to = k + d->block - in;
+            }
+            for (; k < to; k++, b += apart) v += d->low[k * 256 + *b];
+        }
+        s[ch] = v;
+    }
+}
+
+static void pcm_frame(eta_dec *d, int64_t n, double s[2])
+{
+    if (!d->half) { low_frame(d, n, s); return; }
+    int64_t lo = 2 * n - HALF, hi = 2 * n + HALF;
+    if (d->mid_to < lo || d->mid_to > hi + 1) d->mid_to = lo;   /* the first, or after a jump */
+    for (; d->mid_to <= hi; d->mid_to++) low_frame(d, d->mid_to, d->mid[d->mid_to & 255]);
+    for (int c = 0; c < 2; c++) {
+        s[c] = d->low2[0] * d->mid[2 * n & 255][c];
+        for (int k = 1; k <= HALF; k++) s[c] += d->low2[k] * (d->mid[(2 * n - k) & 255][c] + d->mid[(2 * n + k) & 255][c]);
+    }
+}
+
 /* ---- all of them ---- */
 
 eta_dec *eta_dec_open(uint8_t *ram, size_t size, eta_phys *phys, uint32_t *rate, uint64_t *frames, const char **err)
@@ -252,6 +346,7 @@ eta_dec *eta_dec_open(uint8_t *ram, size_t size, eta_phys *phys, uint32_t *rate,
         if ((*err = d->kind == ETA_DEC_DSF ? dsf_open(d, rate) : dff_open(d, rate))) break;
         *phys = ETA_PHYS_DSD32;
         d->bpf = 8;
+        d->word_rate = *rate;
         break;
     default:
         *err = "not FLAC, WAV, AIFF, DSF or DFF";
@@ -265,7 +360,7 @@ eta_dec *eta_dec_open(uint8_t *ram, size_t size, eta_phys *phys, uint32_t *rate,
  * the older byte in the middle. Stored as ETA_PHYS_S24_3, so it travels the bit-perfect PCM path. */
 void eta_dec_set_dop(eta_dec *d)
 {
-    if ((d->kind != ETA_DEC_DSF && d->kind != ETA_DEC_DFF) || d->dop) return;
+    if ((d->kind != ETA_DEC_DSF && d->kind != ETA_DEC_DFF) || d->dop || d->low) return;
     d->dop = true;
     d->frames *= 2;
     d->pos *= 2;
@@ -288,6 +383,18 @@ uint32_t eta_dec_read(eta_dec *d, uint8_t *out, uint32_t frames)
             done += k;
             d->pos += k;
             if (k < want) break;
+        }
+        return done;
+    }
+    if (d->low) {
+        uint32_t w = d->bpf / 2;
+        double top = w == 2 ? 32768 : 8388608, s[2];
+        for (; done < frames && d->pos < d->frames; done++, d->pos++) {
+            pcm_frame(d, (int64_t)d->pos, s);
+            for (int c = 0; c < 2; c++) {
+                uint32_t v = (uint32_t)eta_round(d->dither ? &d->dice : NULL, s[c] * top, top);
+                for (uint32_t b = 0; b < w; b++) *out++ = (uint8_t)(v >> 8 * b);
+            }
         }
         return done;
     }
@@ -329,6 +436,7 @@ void eta_dec_close(eta_dec *d)
 {
     if (!d) return;
     if (d->kind == ETA_DEC_FLAC) eta_flac_close(&d->flac);
+    free(d->low);
     free(d->ram);
     free(d);
 }
