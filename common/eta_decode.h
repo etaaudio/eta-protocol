@@ -25,6 +25,17 @@ eta_dec_kind eta_dec_sniff(const uint8_t *buf, size_t size);
  * NULL with *err saying why. */
 eta_dec *eta_dec_open(uint8_t *ram, size_t size, eta_phys *phys, uint32_t *rate, uint64_t *frames, const char **err);
 
+/* The Album Queue setting: eta_dec_open_part does its work. On unless changed. */
+extern volatile bool eta_dec_queue;
+
+/* A DSD file that doesn't fit in the memory that is free now, piece by piece: a side of a record is 1 to 4 GB. About 128 MB around the
+ * place that plays are in memory, and it is there once 2 s are (or quit(), which may be NULL, says stop). Reads fd by position, through its own copy. NULL with *err NULL:
+ * not such a file, it fits, or it can't be done; load it whole. */
+eta_dec *eta_dec_open_part(int fd, eta_phys *phys, uint32_t *rate, uint64_t *frames, const char **err, bool (*quit)(void));
+
+/* Frames that can be read now without silence for what isn't loaded yet; UINT32_MAX if that never happens (any more). */
+uint32_t eta_dec_ready(eta_dec *d);
+
 /* DSD only: from now on, DoP 1.1 (24-bit PCM, ETA_PHYS_S24_3, at twice the word rate). */
 void eta_dec_set_dop(eta_dec *d);
 
@@ -32,7 +43,8 @@ void eta_dec_set_dop(eta_dec *d);
  * Flat to 20 kHz; as loud as the DSD, so it never clips. false: not that rate from this one, or no memory; nothing changed. */
 bool eta_dec_set_pcm(eta_dec *d, eta_phys p, uint32_t rate, bool dither);
 
-/* Up to `frames` stereo frames in the format eta_dec_open gave (or DoP, or PCM). Fewer only at the end. */
+/* Up to `frames` stereo frames in the format eta_dec_open gave (or DoP, or PCM). Fewer only at the end. Never waits: silence for what
+ * isn't loaded yet (eta_dec_open_part), and the music goes on after it. */
 uint32_t eta_dec_read(eta_dec *d, uint8_t *out, uint32_t frames);
 
 /* Go to `frame`. 0, or -1 past the end. */

@@ -10,8 +10,9 @@ command -v flac >/dev/null || { echo "decode_test: needs the flac command (apt i
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 CC=${CC:-cc}
-$CC -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -I common \
-    common/eta_flac.c common/eta_decode.c common/eta_testsignal.c common/eta_proto.c tests/test_decode.c -lm -o "$T/test_decode"
+# small pieces and no free memory: eta_dec_open_part loads every DSD file while it is read
+$CC -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -I common "-DPIECE=((size_t)16384)" "-DROOM=(mem_room()*0)" -DGIVE_UP=300 \
+    common/eta_flac.c common/eta_decode.c common/eta_testsignal.c common/eta_proto.c tests/test_decode.c -lm -lpthread -o "$T/test_decode"
 $CC -std=c11 -Wall -Wextra -Werror -O2 -I common tools/eta-mkfile.c common/eta_testsignal.c common/eta_proto.c -lm -o "$T/eta-mkfile"
 t="$T/test_decode"
 n=0
@@ -33,6 +34,8 @@ echo "ok   FLAC: $n files bit-exact with seeks; damaged and truncated files surv
 echo "ok   FLAC, WAV and AIFF at 8, 12, 16, 20, 24 and 32 bits come out in ETA's format, exact"
 "$t" dsd "$T/eta-mkfile" || { echo "decode_test: FAILED DSD"; exit 1; }
 echo "ok   DSF and DFF (DSD64, DSD128): the exact DSD words, and DoP"
+"$t" pieces "$T/eta-mkfile" || { echo "decode_test: FAILED DSD piece by piece"; exit 1; }
+echo "ok   DSF and DFF piece by piece: as the whole file, native, DoP and PCM, with seeks; silence for what isn't there; a file that is gone"
 "$t" topcm || { echo "decode_test: FAILED DSD to PCM"; exit 1; }
 echo "ok   DSD64 and DSD256 as PCM, 24 and 16 bits: levels, nothing folded back, seeks"
 # float: a 32-bit extensible WAV whose subformat says float; mono: a one-channel FLAC
