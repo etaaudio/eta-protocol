@@ -35,7 +35,7 @@ echo "ok   FLAC, WAV and AIFF at 8, 12, 16, 20, 24 and 32 bits come out in ETA's
 "$t" dsd "$T/eta-mkfile" || { echo "decode_test: FAILED DSD"; exit 1; }
 echo "ok   DSF and DFF (DSD64, DSD128): the exact DSD words, and DoP"
 "$t" pieces "$T/eta-mkfile" || { echo "decode_test: FAILED DSD piece by piece"; exit 1; }
-echo "ok   DSF and DFF piece by piece: as the whole file, native, DoP and PCM, with seeks; silence for what isn't there; a file that is gone"
+echo "ok   DSF and DFF piece by piece: as the whole file, native, DoP and PCM, with seeks; silence for what isn't there; a disk that is away for a while, a file that is gone"
 "$t" topcm || { echo "decode_test: FAILED DSD to PCM"; exit 1; }
 echo "ok   DSD64 and DSD256 as PCM, 24 and 16 bits: levels, nothing folded back, seeks"
 # float: a 32-bit extensible WAV whose subformat says float; mono: a one-channel FLAC

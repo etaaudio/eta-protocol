@@ -20,12 +20,14 @@
 #include "eta_decode.h"
 #include "eta_flac.h"
 #include "eta_testsignal.h"
+#include <errno.h>
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #include <fcntl.h>
 #ifndef M_PI
@@ -286,6 +288,34 @@ static int dsd(const char *mk)
  * read too fast it has silence in it and goes on where it was; and it ends early when the file can't be read any more. */
 static bool at_once(void) { return true; }
 static void rest(void) { nanosleep(&(struct timespec){ 0, 2000000 }, NULL); }
+
+/* The loader's reads, in place of the system's: while the disk is away, each one fails after that many ms. */
+static _Atomic int away, failed;
+#ifdef __APPLE__
+ssize_t pread(int fd, void *to, size_t n, off_t at)
+#else
+ssize_t pread64(int fd, void *to, size_t n, off64_t at)
+#endif
+{
+    int ms = away;
+    if (!ms) return preadv(fd, &(struct iovec){ to, n }, 1, at);
+    nanosleep(&(struct timespec){ 0, ms * 1000000L }, NULL);
+    failed++;
+    errno = EIO;
+    return -1;
+}
+/* The rest of d from frame `at` on, as fast as it is loaded: 0, or why it isn't the whole file's. */
+static const char *to_the_end(eta_dec *d, const uint8_t *a, uint64_t at, uint64_t nf, uint32_t bpf, uint8_t *b)
+{
+    for (uint32_t k; at < nf; at += k) {
+        uint32_t can = eta_dec_ready(d), ask = can < 8192 ? can : 8192;
+        if (!ask) { rest(); k = 0; continue; }
+        k = eta_dec_read(d, b, ask);
+        if (memcmp(b, a + at * bpf, (size_t)k * bpf)) return "not as the whole file";
+        if (k < ask && at + k != nf) return "ends early";
+    }
+    return NULL;
+}
 static int pieces(const char *mk)
 {
     char path[512], cmd[1200];
@@ -346,6 +376,24 @@ static int pieces(const char *mk)
         eta_dec_close(d);
         if (!(d = eta_dec_open_part(fd, &ph, &r2, &n2, &err, at_once))) BAD("open again");
         eta_dec_close(d);   /* before it is loaded */
+        if (!form) {   /* a network disk */
+            if (!(d = eta_dec_open_part(fd, &ph, &r2, &n2, &err, NULL))) BAD("open again");
+            away = 1;
+            if (eta_dec_read(d, b, 8192) != 8192) BAD("what is loaded");
+            for (int t = 0; t < 400; t++) rest();   /* longer than the loader waits */
+            if (!failed) BAD("the disk wasn't asked");
+            away = 0;   /* it is back before what is loaded has been played */
+            for (int t = 0; t < 150; t++) rest();
+            const char *why = to_the_end(d, a, 8192, nf, bpf, b);
+            if (why) { fprintf(stderr, "FAIL pieces: the disk was away, and is back: %s\n", why); return 1; }
+            away = 400;   /* longer than the loader waits */
+            if (eta_dec_seek(d, 100)) BAD("seek");
+            for (failed = 0; !eta_dec_ready(d);) rest();
+            if (failed > 2) { fprintf(stderr, "FAIL pieces: reads that fail after 400 ms: it gave up after %d of them, not after 300 ms\n", failed); return 1; }
+            if (eta_dec_read(d, b, 100)) BAD("a disk that is away");
+            away = 0;
+            eta_dec_close(d);
+        }
         if (!(d = eta_dec_open_part(fd, &ph, &r2, &n2, &err, NULL)) || ftruncate(fd, (off_t)n / 2)) BAD("open again");
         uint64_t got = 0;
         for (uint32_t k, tries = 0; tries < 5000; got += k) {
