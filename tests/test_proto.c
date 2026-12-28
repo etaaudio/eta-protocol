@@ -241,7 +241,9 @@ static void tlv_index(void)
     eta_ctrl_add_tlv(b, sizeof b, ETA_TAG_NAME, nm2, 2);
     int len = eta_ctrl_finish(b);
     eta_tlv_index t;
+    memset(&t, 8, sizeof t);   /* what an earlier packet left */
     assert(eta_tlv_index_build(b, (size_t)len, &t) == 0);
+    assert(!t.v[ETA_TAG_AHEAD_BYTES] && !t.n[ETA_TAG_AHEAD_BYTES]);
     assert(t.n[ETA_TAG_NAME] == 2 && !memcmp(t.v[ETA_TAG_NAME], "bc", 2));
     assert(!t.v[ETA_TAG_FORMATS]);
     uint8_t j[8];
