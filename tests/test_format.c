@@ -173,13 +173,19 @@ static void dsd_ways(void)
     WAY(ETA_DSD_AUTO, 2822400, ETA_DSD_PCM, ETA_PHYS_S24_3, 88200);   /* DSD64 to a DAC up to 88.2 kHz */
     WAY(ETA_DSD_NATIVE, 11289600, ETA_DSD_PCM, ETA_PHYS_S24_3, 88200);
     WAY(ETA_DSD_DOP, 11289600, ETA_DSD_PCM, ETA_PHYS_S24_3, 88200);
-    WAY(ETA_DSD_AUTO, 3072000, ETA_DSD_DOP, ETA_PHYS_S24_3, 192000);
+    WAY(ETA_DSD_DOP, 3072000, ETA_DSD_DOP, ETA_PHYS_S24_3, 192000);
+    assert(!eta_dsd_way(ETA_DSD_AUTO, 3072000 / 32, &c, &p, &r));     /* DoP would fit, but nobody chose it */
     assert(!eta_dsd_way(ETA_DSD_AUTO, 6144000 / 32, &c, &p, &r));     /* 48 kHz's kind, and no 48 or 96 */
     ADD(ETA_FMT_S32_LE, 176400); ADD(ETA_FMT_DSD_U32_BE, 88200);
     WAY(ETA_DSD_AUTO, 2822400, ETA_DSD_NATIVE, ETA_PHYS_DSD32, 88200);
     WAY(ETA_DSD_DOP, 2822400, ETA_DSD_DOP, ETA_PHYS_S24_3, 176400);
     WAY(ETA_DSD_PCM, 2822400, ETA_DSD_PCM, ETA_PHYS_S24_3, 88200);
     WAY(ETA_DSD_AUTO, 5644800, ETA_DSD_PCM, ETA_PHYS_S24_3, 88200);   /* one step above what it takes */
+    WAY(ETA_DSD_AUTO, 22579200, ETA_DSD_PCM, ETA_PHYS_S24_3, 88200);   /* DSD512 to a DAC that doesn't list it: it would refuse it as it is */
+    ADD(ETA_FMT_S32_LE, 1411200);
+    WAY(ETA_DSD_AUTO, 22579200, ETA_DSD_PCM, ETA_PHYS_S24_3, 88200);   /* also where DoP would fit */
+    ADD(ETA_FMT_DSD_U32_LE, 705600);
+    WAY(ETA_DSD_AUTO, 22579200, ETA_DSD_NATIVE, ETA_PHYS_DSD32, 705600);   /* listed: always as it is */
     c = (eta_caps){ 1, { { ETA_FMT_S16_LE, 44100 } } };
     WAY(ETA_DSD_AUTO, 2822400, ETA_DSD_PCM, ETA_PHYS_S16, 44100);
     c = (eta_caps){ 1, { { ETA_FMT_DSD_U32_BE, 88200 } } };

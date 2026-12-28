@@ -114,7 +114,7 @@ int eta_dsd_way(int asked, uint32_t word_rate, const eta_caps *caps, eta_phys *p
 {
     int native = eta_choose_wire(ETA_PHYS_DSD32, word_rate, caps) != 0;
     if (native && asked <= ETA_DSD_NATIVE) { *p = ETA_PHYS_DSD32; *rate = word_rate; return ETA_DSD_NATIVE; }
-    if ((asked == ETA_DSD_AUTO || asked == ETA_DSD_DOP) && eta_choose_wire(ETA_PHYS_S24_3, word_rate * 2, caps)) { *p = ETA_PHYS_S24_3; *rate = word_rate * 2; return ETA_DSD_DOP; }
+    if (asked == ETA_DSD_DOP && eta_choose_wire(ETA_PHYS_S24_3, word_rate * 2, caps)) { *p = ETA_PHYS_S24_3; *rate = word_rate * 2; return ETA_DSD_DOP; }
     uint32_t base = word_rate % 48000 ? 44100 : 48000;
     if (word_rate >= 2 * base && word_rate % (2 * base) == 0)   /* 24 bits at 88.2 or 96 kHz, at 44.1 or 48, and the same with 16 */
         for (int i = 0; i < 4; i++) {
