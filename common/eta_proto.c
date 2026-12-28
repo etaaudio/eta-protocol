@@ -140,7 +140,7 @@ void eta_silence(eta_format f, uint8_t *buf, uint32_t frames)
 
 int eta_tlv_index_build(const uint8_t *buf, size_t len, eta_tlv_index *t)
 {
-    memset(t->v, 0, sizeof t->v);
+    memset(t, 0, sizeof *t);   /* the lengths too: callers go by them alone */
     size_t off = ETA_CTRL_HDR;
     uint8_t tag, vlen;
     const uint8_t *val;
