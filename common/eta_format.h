@@ -41,9 +41,10 @@ static inline double eta_dice(uint64_t *s)
 /* v, in steps of the depth it gets, as a whole number from -top to top - 1. dice NULL: rounded, without dither. */
 static inline int32_t eta_round(uint64_t *dice, double v, double top)
 {
-    if (dice) { v += eta_dice(dice); v -= eta_dice(dice); }
+    if (dice) v += eta_dice(dice) - eta_dice(dice);
     v = v > top - 1 ? top - 1 : v < -top ? -top : v;
-    return (int32_t)(v + 16777216.5) - 16777216;   /* floor(v + 0.5), without libm */
+    int32_t y = (int32_t)(v + 0.5);
+    return y - (y > v + 0.5);   /* floor(v + 0.5), without libm */
 }
 
 /* eta_convert, with dither for float (all zeros to begin with; NULL: eta_convert itself). Sound that fits the wire's bits as it is stays exact, DoP too:
