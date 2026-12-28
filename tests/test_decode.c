@@ -8,11 +8,15 @@
  *   test_decode pcm <file> <ref.raw> <bits>                        eta_dec (FLAC, WAV, AIFF): ETA's format, exact
  *   test_decode topcm                                              eta_dec: DSD as PCM: levels, nothing folded back, seeks
  *   test_decode dsd <eta-mkfile>                                   eta_dec (DSF, DFF): the exact DSD words, and DoP
+ *   test_decode pieces <eta-mkfile>                                eta_dec_open_part: as the whole file
  *   test_decode refuse <file>                                      eta_dec refuses it (float, mono, ...)
  *
  * The audio goes through every kind of subframe: silence (constant), the same on both channels (side
  * = 0), full-scale noise (verbatim), quiet tones (fixed and LPC predictors) and samples whose low bits
  * are zero (wasted bits). */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE   /* ftruncate, nanosleep */
+#endif
 #include "eta_decode.h"
 #include "eta_flac.h"
 #include "eta_testsignal.h"
@@ -21,6 +25,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <fcntl.h>
 #ifndef M_PI
 #define M_PI 3.14159265358979323846   /* glibc hides it under -std=c11 */
 #endif
@@ -256,6 +263,92 @@ static int dsd(const char *mk)
     return 0;
 }
 
+/* A long DSD file loaded while it is read, against the whole file: what is ready is the same, also after seeks;
+ * read too fast it has silence in it and goes on where it was; and it ends early when the file can't be read any more. */
+static bool at_once(void) { return true; }
+static void rest(void) { nanosleep(&(struct timespec){ 0, 2000000 }, NULL); }
+static int pieces(const char *mk)
+{
+    char path[512], cmd[1200];
+    snprintf(path, sizeof path, "%s/eta-pieces-test", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
+    for (int form = 0; form < 6; form++) {   /* DSF, DFF; native, DoP, PCM */
+        snprintf(cmd, sizeof cmd, "'%s' --format %s --rate 2822400 --seconds 12 --seed 5 --out '%s' >/dev/null", mk, form & 1 ? "DFF" : "DSF", path);
+        if (system(cmd)) die("eta-mkfile failed");
+        #define BAD(why) do { fprintf(stderr, "FAIL pieces, form %d: %s\n", form, why); return 1; } while (0)
+        size_t n;
+        uint8_t *all = slurp(path, &n);
+        eta_phys ph;
+        uint32_t rate, r2;
+        uint64_t nf, n2;
+        const char *err;
+        int fd = open(path, O_RDWR), how = form / 2;
+        eta_dec *w = eta_dec_open(all, n, &ph, &rate, &nf, &err), *d = eta_dec_open_part(fd, &ph, &r2, &n2, &err, NULL);
+        if (!w || !d || ph != ETA_PHYS_DSD32 || r2 != rate || n2 != nf) BAD("open");
+        uint32_t bpf = how ? 6 : 8;
+        if (how == 1) { eta_dec_set_dop(w); eta_dec_set_dop(d); nf *= 2; }
+        if (how == 2) { if (!eta_dec_set_pcm(w, ETA_PHYS_S24_3, 88200, false) || !eta_dec_set_pcm(d, ETA_PHYS_S24_3, 88200, false)) BAD("PCM"); }
+        uint8_t *a = malloc((nf + 64) * bpf), *b = malloc(8192 * 8);
+        if (!a || !b) die("memory");
+        nf = eta_dec_read(w, a, (uint32_t)nf + 50);
+        uint64_t to[] = { 0, nf / 2, 100, nf - 5000, nf / 3, nf / 3 + 9000 };
+        for (int s = 0; s < 6; s++) {   /* only what is ready */
+            if (eta_dec_seek(d, to[s])) BAD("seek");
+            uint64_t at = to[s], end = s ? at + 90000 : nf;
+            for (uint32_t k; at < end; at += k) {
+                uint32_t can = eta_dec_ready(d), ask = can < 8192 ? can : 8192;
+                if (!ask) { rest(); k = 0; continue; }
+                k = eta_dec_read(d, b, ask);
+                if (memcmp(b, a + at * bpf, (size_t)k * bpf)) BAD("not as the whole file");
+                if (k < ask) { if (at + k != nf) BAD("ends early"); break; }
+            }
+        }
+        uint64_t quiet = 0;
+        for (int tries = 0; tries < 50 && !quiet; tries++) {   /* faster than it loads, unless this thread had to wait */
+            eta_dec_seek(d, 0);
+            while (!eta_dec_ready(d)) rest();   /* what was loaded is gone */
+            if (eta_dec_seek(d, nf / 2)) BAD("seek");
+            uint64_t at = nf / 2;
+            uint8_t mark = 0;
+            for (uint32_t k = 8192; k == 8192;) {
+                k = eta_dec_read(d, b, 8192);
+                for (uint32_t i = 0; i < k; i++) {
+                    const uint8_t *f = b + i * bpf;
+                    if (at < nf && !memcmp(f, a + at * bpf, how == 1 ? 2 : bpf)) at++;
+                    else {
+                        for (uint32_t j = 0; j < bpf; j++) if (how == 1 ? j % 3 < 2 && f[j] != 0x69 : f[j] != (how ? 0 : 0x69)) BAD("neither music nor silence");
+                        quiet++;
+                    }
+                    if (how == 1) { if (f[2] != f[5] || f[2] == mark || (f[2] != 0x05 && f[2] != 0xFA)) BAD("DoP markers"); mark = f[2]; }
+                }
+            }
+            if (at != nf) BAD("music is missing");
+        }
+        if (!quiet) BAD("no silence");
+        eta_dec_close(d);
+        if (!(d = eta_dec_open_part(fd, &ph, &r2, &n2, &err, at_once))) BAD("open again");
+        eta_dec_close(d);   /* before it is loaded */
+        if (!(d = eta_dec_open_part(fd, &ph, &r2, &n2, &err, NULL)) || ftruncate(fd, (off_t)n / 2)) BAD("open again");
+        uint64_t got = 0;
+        for (uint32_t k, tries = 0; tries < 5000; got += k) {
+            uint32_t can = eta_dec_ready(d), ask = can < 1000 ? can : 1000;
+            if (!ask) { rest(); tries++; k = 0; continue; }
+            if ((k = eta_dec_read(d, b, ask)) < ask) { got += k; break; }
+        }
+        if (got * 8 < n / 3 || got * 8 > n / 2) BAD("a file that is gone");
+        eta_dec_close(d);
+        eta_dec_close(w);
+        close(fd);
+        free(a); free(b);
+    }
+    eta_dec_queue = false;
+    int fd = open(path, O_RDONLY);
+    eta_phys ph; uint32_t rate; uint64_t nf; const char *err;
+    if (eta_dec_open_part(fd, &ph, &rate, &nf, &err, NULL) || err) die("the setting is off");
+    close(fd);
+    remove(path);
+    return 0;
+}
+
 /* A tone as DSD (a plain modulator of the second order), as PCM again */
 static double part(const uint8_t *g, uint32_t w, uint32_t n, double hz, uint32_t rate)
 {
@@ -330,6 +423,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "topcm")) return to_pcm();
     if (argc == 5 && !strcmp(argv[1], "pcm")) return pcm(argv[2], argv[3], atoi(argv[4]));
     if (argc == 3 && !strcmp(argv[1], "dsd")) return dsd(argv[2]);
+    if (argc == 3 && !strcmp(argv[1], "pieces")) return pieces(argv[2]);
     if (argc == 3 && !strcmp(argv[1], "refuse")) return refuse(argv[2]);
     if (argc == 7 && !strcmp(argv[1], "make")) return make(atoi(argv[2]), (uint32_t)strtoul(argv[3], 0, 10), strtoull(argv[4], 0, 10), argv[5], argv[6]);
     if (argc == 4 && !strcmp(argv[1], "check")) return check(argv[2], argv[3]);
