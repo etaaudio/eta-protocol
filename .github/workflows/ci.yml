@@ -52,8 +52,7 @@ jobs:
     with: { ignore: 'README.md docs/ADVANCED.md docs/LICENSE-SPEC docs/status-socket.md docs/update.md .github/workflows/[!c]* tests/*wake* tests/*hygiene* tests/parts_* tests/backport* tests/report_sha* tests/mac_workflows* scripts/*' }
   macos:
     needs: [tested, scope]
-    # GitHub's Intel Macs: its arm64 ones are often all taken, and jobs that wait for one also hold up our others: they
-    # have ci-apple-silicon.yml. If no Intel one comes within 10 minutes, ci-mac-again.yml asks for the other kind.
+    # GitHub's Intel Macs only. If no Intel one comes within 10 minutes, ci-mac-again.yml asks for the other kind.
     if: ${{ !cancelled() && needs.tested.outputs.same != 'true' && needs.scope.outputs.mac != 'false' }}
     name: macOS
     permissions: { contents: read, statuses: write }
