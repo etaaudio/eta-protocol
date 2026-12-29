@@ -62,6 +62,7 @@ jobs:
           PASSES: 10   # while a release of this project waits, one every
           EVERY: 60   # seconds
           POLL: 5
+          SPARE: 300
         run: |
           # A run here is GitHub's, with `first`: what to call it if it goes first, and its Mac job: job (id), state (waiting, running, cancelled, ...),
           # got (a machine), age (seconds), others (jobs that aren't done), and waits: no Mac came for it so far.
@@ -239,6 +240,9 @@ jobs:
           }
           bad=0 again=
           for n in $(seq "$PASSES"); do
+            # GitHub gives a project 1000 answers an hour, and CI needs some to record its results. To ask how many are left costs none
+            left=$(gh api rate_limit -q .resources.core.remaining) || left=$SPARE
+            [ "$left" -ge "$SPARE" ] || { echo "::warning::GitHub answers only $left more times this hour. Those are for CI: nothing is looked at now."; break; }
             pass "$n"
             [ -n "$again" ] && [ "$n" -lt "$PASSES" ] || break
             sleep "$EVERY"

@@ -19,6 +19,7 @@ q=.; how=GET; context=; state=; target_url=; description=; shift
 while [ $# -gt 0 ]; do case $1 in
   -q) q=$2; shift ;; -X) how=$2; shift ;; -f) case $2 in context=* | state=* | target_url=* | description=*) declare "$2" ;; esac; shift ;; --*) ;; *) p=${1#repos/} ;;
 esac; shift; done
+if [ "$p" = rate_limit ]; then jq -n "{resources: {core: {remaining: $(cat "$T/left" 2>/dev/null || echo 1000)}}} | $q"; exit; fi
 repo=$(cut -d/ -f1,2 <<< "$p") p=$(cut -d/ -f3- <<< "$p")
 echo "$how $repo/$p" >> "$T/calls"
 if [ -e "$T/down" ] && grep -qE -f "$T/down" <<< "$how $repo/$p"; then echo "HTTP 502" >&2; exit 1; fi
@@ -92,7 +93,7 @@ scope "more files than GitHub lists" true 1 '[range(3000)|{filename: "a\(.).md"}
 
 go() {   # mac-again.yml, once; the passes, the Macs' label and the pool can be set before it
   rm -f "$t/log" "$t/calls"
-  { R=repos/o/r MAC=${MAC:-^macos-} POOL=${POOL-ETA r} OVERDUE=30 ATTEMPTS=12 GRACE=60 WAIT=600 PASSES=${PASSES:-1} EVERY=60 POLL=5 bash -e "$t/again.sh" > "$t/said" 2>&1; rc=$?; } 2> /dev/null
+  { R=repos/o/r MAC=${MAC:-^macos-} POOL=${POOL-ETA r} OVERDUE=30 ATTEMPTS=12 GRACE=60 WAIT=600 SPARE=300 PASSES=${PASSES:-1} EVERY=60 POLL=5 bash -e "$t/again.sh" > "$t/said" 2>&1; rc=$?; } 2> /dev/null
 }
 again() {   # <what> <expected POSTs> <attempt> <event> <head now> <run's status> <its conclusion> <jobs> [<comments>]
   github "$(pr 3 "$5" main)" "$(run 7 s "$6" "$7" "$8" ".run_attempt = $3 | .event = \"$4\" | if .event == \"pull_request\" then .pull_requests = [{number: 3}] else . end")" \
@@ -217,6 +218,8 @@ github "$prs" "$(feat),$(fix)"; PASSES=10 go; check "10 times at most" "$(did) $
 github "$prs" "$(feat completed cancelled "$cancelled"),$(run 8 fix in_progress "" "$(job 4 in_progress null 9 ubuntu-latest 5)")"; before "$held"; go; check "the release's Mac job is still to come: nobody is started again" "$(did)" ""
 github "$prs" "$(feat),$(run 8 fix in_progress "" "$(job 4 in_progress null 9 ubuntu-latest 5)")"; echo ".[\"o/r\"].runs[1].jobs += [$(job 6 queued null 0 macos-26 90)]" > "$t/then"
 PASSES=2 go; check "and it is waited for" "$(did)" "$hold $first"
+github "$prs" "$(feat),$(fix)"; echo 299 > "$t/left"; go; check "GitHub answers only 299 more times: those are for CI" "$rc $(did)$(cat "$t/calls" 2>/dev/null)" "0 "
+echo 300 > "$t/left"; go; check "300: enough" "$(did)" "$hold $first"; rm "$t/left"
 github "$prs" "$(feat completed cancelled "$cancelled"),$(run 8 fix completed failure "$linux,$(job 6 completed '"cancelled"' 0 macos-26 900)")" '.["o/r"].heads.b = "fix"'
 before "$held"; go; check "GitHub gave up on the release's Mac job: started again, still first" "$(did)" "$first POST actions/jobs/6/rerun"
 github "$prs" "$(feat completed failure "$cancelled" ".updated_at = \"$(ago 2000)\"")" '.["o/r"].heads.b = "feat"'; go; check "GitHub gave up on it more than half an hour ago" "$(did)" ""
