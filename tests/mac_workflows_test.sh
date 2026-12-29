@@ -140,6 +140,9 @@ now '(.runs[]|select(.id == 7)) |= (.status = "completed" | .conclusion = "cance
 go; check "then somebody cancels it: it stays cancelled" "$(did)" ""
 
 github "$(pr 3 feat main),$(pr 4 fix release/2.7)" "$(feat),$(fix)"; go; check "a pull request into release/* goes first" "$(did)" "$hold $first"
+fork() { pr "$@" | jq -c '.head.repo.full_name = "x/r" | .base.repo.full_name = "o/r"'; }
+github "$(pr 3 feat main),$(fork 4 fix release/2.7)" "$(feat),$(fix)"; go; check "but not from somebody's copy" "$(did)" ""
+github "$(pr 3 feat main),$(fork 4 fix main release-blocker)" "$(feat),$(fix)"; go; check "unless we gave it the label" "$(did)" "$hold $first"
 github "$(pr 3 feat main)" "$(feat),$(fix 90 '.event = "push" | .head_branch = "release/2.7"')"; go; check "a push to release/* goes first" "$(did)" "$hold"
 github "$(pr 3 feat main)" "$(feat),$(fix 90 '.event = "push" | .head_branch = "v2.7.0" | .path = ".github/workflows/release.yml"')"; go; check "release.yml goes first" "$(did)" "$hold"
 github "$prs" "$(feat "" "" "" '.event = "push" | .head_branch = "v2.7.0" | .path = ".github/workflows/release.yml"'),$(fix)"; go; check "and is never held" "$(did)" "$first"
