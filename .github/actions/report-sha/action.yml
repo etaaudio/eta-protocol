@@ -8,13 +8,25 @@ description: >-
 outputs:
   sha:
     description: The commit to post the status on
-    value: ${{ steps.sha.outputs.sha }}
+    value: ${{ steps.sh.outputs.sha || steps.ps.outputs.sha }}
 runs:
   using: composite
   steps:
-    - id: sha
+    - id: sh
+      if: runner.os != 'Windows'
       shell: bash
       env:
         EVENT: ${{ github.event_name }}
         PR_HEAD: ${{ github.event.pull_request.head.sha }}
-      run: echo "sha=$(bash "$GITHUB_ACTION_PATH/report-sha.sh")" >> "$GITHUB_OUTPUT"
+      run: |
+        sha=$(bash "$GITHUB_ACTION_PATH/report-sha.sh")
+        echo "sha=$sha" >> "$GITHUB_OUTPUT"
+    # Windows: "shell: bash" is looked up on the runner's own PATH, which on our PC has no bash; Windows PowerShell
+    # is always there. report-sha.ps1 is report-sha.sh's twin; tests/report_sha_test.sh runs both.
+    - id: ps
+      if: runner.os == 'Windows'
+      shell: powershell
+      env:
+        EVENT: ${{ github.event_name }}
+        PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      run: '& "$env:GITHUB_ACTION_PATH\report-sha.ps1"'

@@ -147,19 +147,21 @@ if [ $check_status_sha = 1 ]; then
         print f ":" at ": posts a commit status without the commit from eta-protocol'\''s report-sha action (steps.report-sha.outputs.sha)"
       if (posts && blk ~ /rev-parse[ \t]+HEAD|github\.sha|GITHUB_SHA/)
         print f ":" at ": posts a commit status with git rev-parse HEAD or github.sha, which on a pull request is GitHub'\''s merge commit; use steps.report-sha.outputs.sha alone"
-      posts = 0; blk = ""
+      if (id && !helper) print f ":" at ": the step with \"id: report-sha\" does not use the report-sha action"
+      if (id && helper) good = 1
+      posts = helper = id = 0; blk = ""
     }
     function end_file() {
       end_step()
-      if (used && !(helper && id)) print f ": uses steps.report-sha.outputs.sha without a step with \"id: report-sha\" that uses the report-sha action"
-      used = helper = id = 0
+      if (used && !good) print f ": uses steps.report-sha.outputs.sha without a step with \"id: report-sha\" that uses the report-sha action"
+      used = good = 0
     }
     FNR == 1 { if (NR > 1) end_file(); f = FILENAME; at = 1 }
     /^[ \t]*#/ { next }
     /^[ \t]*- [A-Za-z_-]+:/ { end_step(); at = FNR }
     {
       blk = blk "\n" $0
-      if ($0 ~ /statuses\// || ($0 ~ /^[ \t]*(- )?uses:/ && $0 ~ /[Ss]tatus/ && $0 !~ /report-sha/)) posts = 1
+      if ($0 ~ /statuses\// || ($0 ~ /^[ \t]*(- )?uses:/ && $0 ~ /[Ss]tatus/)) posts = 1
       if ($0 ~ /steps\.report-sha\.outputs\.sha/) used = 1
       if ($0 ~ /^[ \t]*(- )?uses:.*\/report-sha(@|[ \t]*(#.*)?$)/) helper = 1
       if ($0 ~ /^[ \t]*(- )?id:[ \t]*report-sha[ \t]*(#.*)?$/) id = 1

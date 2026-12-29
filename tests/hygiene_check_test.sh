@@ -114,6 +114,29 @@ $post"'${{ steps.report-sha.outputs.sha || github.sha }}" -f state=success'; fai
 fresh; wf "$post"'${{ steps.report-sha.outputs.sha }}" -f state=success'; fails "report-sha's output without its step" 'without a step with "id: report-sha"' --check-status-sha
 fresh; wf '      - uses: myrotvorets/set-commit-status-action@v2
         with: { sha: "${{ github.event.pull_request.head.sha }}", status: success }'; fails "a commit status action without report-sha" "ci.yml:8: posts a commit status without" --check-status-sha
+fresh; wf "$helper
+$post"'\${SHA:-\$(git rev-parse HEAD)}" -f state=success
+        env: { SHA: "\${{ steps.report-sha.outputs.sha }}" }'; fails "report-sha with a rev-parse HEAD fallback" "with git rev-parse HEAD or github.sha" --check-status-sha
+fresh; wf "${helper/id: report-sha/id: sha}
+$post"'${{ steps.report-sha.outputs.sha }}" -f state=success'; fails "the report-sha action under another id" 'without a step with "id: report-sha"' --check-status-sha
+fresh; wf '      - id: report-sha
+        uses: actions/github-script@v7
+        with: { script: "core.setOutput(\"sha\", context.sha)" }
+'"$post"'${{ steps.report-sha.outputs.sha }}" -f state=success'; fails "id report-sha on another action" 'ci.yml:8: the step with "id: report-sha" does not use' --check-status-sha
+fresh; wf "$helper
+      - run: echo \"\${{ steps.report-sha.outputs.sha }}\"
+$post"'$SHA" -f state=success'; fails "report-sha's commit in another step only" "ci.yml:11: posts a commit status without the commit from" --check-status-sha
+fresh; wf "${helper/id: report-sha/id: sha}
+      - id: report-sha
+        uses: actions/github-script@v7
+$post"'${{ steps.report-sha.outputs.sha }}" -f state=success'; fails "id report-sha after a report-sha step" 'ci.yml:10: the step with "id: report-sha" does not use' --check-status-sha
+fresh; wf "${helper/report-sha@/report-sha-old@}
+$post"'${{ steps.report-sha.outputs.sha }}" -f state=success'; fails "an action named like report-sha" 'ci.yml:8: the step with "id: report-sha" does not use' --check-status-sha
+fresh; wf "$helper
+$post"'${{ steps.report-sha.outputs.sha }}" -f state=success'; put .github/workflows/z.yml "jobs:
+  a:
+    steps:
+      - run: echo \"\${{ steps.report-sha.outputs.sha }}\""; fails "report-sha's output in a second workflow without its step" 'z.yml: uses steps.report-sha.outputs.sha without' --check-status-sha
 fresh; wf "$post"'$(git rev-parse HEAD)" -f state=success'; pass "status on HEAD without --check-status-sha" 
 fresh; put .github/workflows/a.yaml "jobs:
   a:
