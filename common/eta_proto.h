@@ -95,6 +95,8 @@ enum {
     ETA_TAG_AHEAD_FRAMES      = 0x2F,   /* in OPEN how far ahead the sender would send, in OPEN_OK how far it may, frames (4) */
     ETA_TAG_MISSING           = 0x30,   /* in NACK, a list: position (8), frames (4) */
     ETA_TAG_ARRIVED_TO        = 0x31,   /* in STATUS: everything before this position has arrived (8) */
+    ETA_TAG_NO_WAY_BACK       = 0x32,   /* revision 1.20, SPEC 7.5: in CAPS, 1 = the other system on the card had its one start and didn't stay (1) */
+    ETA_TAG_OTHER_SYSTEM      = 0x33,   /* revision 1.20: "ode-os"; in CAPS, another system that can be started; in UPDATE, the one to start */
 };
 
 /* Receiver states carried in STATE (SPEC 6.3). */

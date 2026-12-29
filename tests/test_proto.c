@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: MIT
  * Build and run:  cc -std=c11 -Wall -Wextra -Werror -I common common/eta_proto.c tests/test_proto.c -o /tmp/test_proto && /tmp/test_proto */
 #include "eta_proto.h"
+#include "eta_update.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -315,6 +316,28 @@ static void update_piece(void)
     printf("ok   UPDATE with 1,275 bytes, UPDATE_STATE\n");
 }
 
+/* Revision 1.20 (SPEC 6.3, 7.5): the bytes of the switch, and a CAPS that offers it reads as before to a sender that doesn't know the tags */
+static void other_system(void)
+{
+    static const uint8_t offer[] = { 0x32, 1, 1, 0x33, 6, 'o', 'd', 'e', '-', 'o', 's' };
+    static const uint8_t ask[] = { 0x28, 1, 5, 0x33, 6, 'o', 'd', 'e', '-', 'o', 's' };
+    eta_ctrl_begin(b, CAP, ETA_T_CAPS, RCV);
+    u8t(ETA_TAG_NO_WAY_BACK, 1);
+    TLV(ETA_TAG_OTHER_SYSTEM, "ode-os", 6);
+    TLV(ETA_TAG_SYSTEM, "beta-os 2.6.0", 13);   /* after them: skipping them must land here */
+    size_t n = eta_ctrl_finish(b);
+    assert(eta_validate(b, n, 0) == (int)n && !memcmp(b + ETA_CTRL_HDR, offer, sizeof offer));
+    eta_tlv_index t;
+    assert(!eta_tlv_index_build(b, n, &t) && t.n[ETA_TAG_SYSTEM] == 13 && !memcmp(t.v[ETA_TAG_SYSTEM], "beta-os 2.6.0", 13));
+
+    eta_ctrl_begin(b, CAP, ETA_T_UPDATE, SND);
+    u8t(ETA_TAG_UPDATE_STEP, ETA_UPD_SWITCH);
+    TLV(ETA_TAG_OTHER_SYSTEM, "ode-os", 6);
+    n = eta_ctrl_finish(b);
+    assert(n == ETA_CTRL_HDR + sizeof ask && eta_validate(b, n, 0) == (int)n && !memcmp(b + ETA_CTRL_HDR, ask, sizeof ask));
+    printf("ok   another system: offered in CAPS, asked for in UPDATE\n");
+}
+
 int main(void)
 {
     usb_blocks();
@@ -325,6 +348,7 @@ int main(void)
     validation_rules();
     tlv_index();
     update_piece();
+    other_system();
     printf("all passed\n");
     return 0;
 }
