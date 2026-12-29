@@ -167,6 +167,13 @@ project; step look; tests cancelled > "$FAKE/then"; echo '{"jobs":[{"name":"macO
 is "no runner is no failure" test $code = 0; is "update-parts is gone" none has update-parts
 step look; is "the next look tries again" test -n "$sha"
 
+echo "== held for a release (mac-again.yml)"
+project; step look; first=$sha; tests cancelled > "$FAKE/then"; echo '{"jobs":[{"name":"macOS","conclusion":"cancelled","runner_id":0}]}' > "$FAKE/jobs.json"
+echo '{"statuses":[{"context":"Mac queue","state":"pending"}]}' > "$FAKE/statuses.json"; WAIT=1 step land
+is "left open" test "$code $(jq -r '.[0].state' "$FAKE/pulls.json")" = "0 open"; step look; is "the next look goes on with it" test "$sha" = "$first"
+echo '{"statuses":[{"context":"Mac queue","state":"success"}]}' > "$FAKE/statuses.json"; (cd "$FAKE" && bash -c "$(tests success success)"); step land
+is "and it lands once it was tested" test "$(git -C "$HUB" rev-parse main^2)" = "$first"
+
 echo "== still being tested"
 project; step look; first=$sha; WAIT=1 step land; is "left open" test "$code $(jq -r '.[0].state' "$FAKE/pulls.json")" = "0 open"
 DRY=true step look; is "a dry run hands on nothing" test -z "$sha"
