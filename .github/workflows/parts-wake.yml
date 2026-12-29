@@ -27,7 +27,7 @@ jobs:
             eta-protocol) to="eta-sender eta-receiver lyte-os" ;;
             eta-usb)      to="eta-receiver" ;;   # beta-os too, but it has no update-parts.yml
             eta-library|eta-radio) to="eta-player" ;;
-            eta-sender)   to="ETA eta-player bae-sender" ;;
+            eta-sender)   to="ETA eta-player" ;;
             eta-receiver) to="ETA open-design-endpoint-gentoo" ;;
             eta-player)   to="ETA" ;;
             *)            to="" ;;
