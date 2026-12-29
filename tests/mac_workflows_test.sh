@@ -61,6 +61,7 @@ again "on main: no comment" "POST actions/jobs/5/rerun" 1 push other completed f
 again "11 minutes without a Mac" "POST actions/runs/7/cancel POST actions/jobs/5/rerun POST issues/3/comments" 1 pull_request s in_progress "" "$linux,$(job 5 queued null 0 macos-26 660)" "" schedule
 again "9 minutes" "" 1 pull_request s in_progress "" "$linux,$(job 5 queued null 0 macos-26 540)" "" schedule
 again "11 minutes, but Linux still runs" "" 1 pull_request s in_progress "" "$(job 4 in_progress null 9 ubuntu-latest 900),$(job 5 queued null 0 macos-26 660)" "" schedule
+again "it waits for its turn in a concurrency group" "" 1 pull_request s in_progress "" "$linux,$(job 5 pending null 0 macos-26 900)" "" schedule
 again "it runs on a Mac since" "" 1 pull_request s in_progress "" "$(job 5 in_progress null 3 macos-26 900)" "" schedule
 again "somebody cancelled the run" "" 1 push s completed cancelled "$none"
 again "the tests failed on the Mac" "" 1 push s completed failure "$(job 5 completed '"failure"' 3 macos-26 900)"

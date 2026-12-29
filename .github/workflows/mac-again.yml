@@ -3,7 +3,7 @@ name: Mac again
 # A Mac job that waited 10 minutes without getting a machine is cancelled and started again. So is one that GitHub gave up on by
 # itself, which it does after some 15 minutes ("not acquired by Runner of type hosted"). ci.yml asks for another kind of Mac on every
 # second attempt (runs-on looks at github.run_attempt). A comment on the pull request says so.
-# Nothing else is touched: not a job that had a machine, not a run that somebody or a newer push cancelled, and not a run whose other
+# Nothing else is touched: not a job that had a machine, not one that waits for its turn in a concurrency group ("pending"), not a run that somebody or a newer push cancelled, and not a run whose other
 # jobs aren't done yet, as only whole runs can be cancelled. In each project, a workflow of its own:
 #   on: { workflow_run: { workflows: [CI], types: [completed] }, schedule: [{ cron: '*/5 * * * *' }] }
 #   jobs:
@@ -43,13 +43,13 @@ jobs:
               -q '"\(.status) \(.conclusion) \(.run_attempt) \(.event) \(.head_repository.full_name == .repository.full_name) \(.head_branch) \(.head_sha) \(.pull_requests[0].number // "")"')
             [ -n "$sha" ] || return 0
             read -r job state age others < <(gh api "$R/actions/runs/$1/jobs?per_page=100" -q '.jobs as $all
-              | [$all[]|select((.runner_id // 0) == 0 and any(.labels[]; startswith("macos-")) and (.status != "completed" or .conclusion == "cancelled"))][0] | select(.)
+              | [$all[]|select((.runner_id // 0) == 0 and any(.labels[]; startswith("macos-")) and (.status == "queued" or .conclusion == "cancelled"))][0] | select(.)
               | "\(.id) \(.status) \(now - (.created_at|fromdateiso8601)|floor) \(.id as $id|[$all[]|select(.status != "completed" and .id != $id)]|length)"')
             [ -n "$job" ] || return 0
             case $status-$conclusion in
               completed-failure) ;;   # GitHub gave up on it: a run that was cancelled ends as cancelled
               completed-*) return 0 ;;
-              *) [ "$state" != completed ] && [ "$age" -ge "$WAIT" ] && [ "$others" = 0 ] || return 0 ;;
+              *) [ "$state" = queued ] && [ "$age" -ge "$WAIT" ] && [ "$others" = 0 ] || return 0 ;;
             esac
             # an old commit's run would cancel the newer one's
             if [ "$event" = pull_request ] && [ "$own" = true ]; then
