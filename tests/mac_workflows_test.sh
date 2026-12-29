@@ -10,13 +10,19 @@ here, t = sys.argv[1:]
 for name, job in ("scope", "scope"), ("again", "again"):
     open(f"{t}/{name}.sh", "w").write(yaml.safe_load(open(f"{here}/.github/workflows/mac-{name}.yml"))["jobs"][job]["steps"][0]["run"])
 PY
-# gh api: files.json, jobs.json and head are GitHub's answers (none: GitHub fails); a POST goes to $t/log
+# gh api: files.json, jobs.json, run.json, runs.json, comments.json and head.json are GitHub's answers (none: GitHub fails); a POST or
+# PATCH goes to $t/log. A run that was cancelled is completed from then on.
 mkdir "$t/bin"; cat > "$t/bin/gh" <<'SH'
 #!/usr/bin/env bash
 q=.; post=; shift
-while [ $# -gt 0 ]; do case $1 in -q) q=$2; shift ;; -X) post=$2; shift ;; --*) ;; *) p=$1 ;; esac; shift; done
-[ -z "$post" ] || { echo "$post $p" >> "$T/log"; exit; }
-case $p in */files*) f=files ;; */jobs*) f=jobs ;; */git/ref/*) f=head ;; esac
+while [ $# -gt 0 ]; do case $1 in -q) q=$2; shift ;; -X) post=$2; shift ;; -f) shift ;; --*) ;; *) p=$1 ;; esac; shift; done
+if [ -n "$post" ]; then
+  echo "$post ${p#repos/o/r/}" >> "$T/log"
+  case $p in */cancel) jq '.status = "completed" | .conclusion = "cancelled"' "$T/run.json" > "$T/r" && mv "$T/r" "$T/run.json" ;; esac
+  exit
+fi
+case $p in */files*) f=files ;; */jobs*) f=jobs ;; */git/ref/*) f=head ;; */comments*) f=comments ;; */ci.yml/runs*status=queued*) f=runs ;; */ci.yml/runs*) f=none ;; */runs/*) f=run ;; esac
+[ "$f" != none ] || exit 0
 [ -e "$T/$f.json" ] || { echo "HTTP 502" >&2; exit 1; }
 jq -r "$q" "$T/$f.json"
 SH
@@ -38,18 +44,29 @@ scope "a push" true '' '[{"filename":"README.md"}]'
 scope "GitHub doesn't answer" true 1 ''
 scope "more files than GitHub lists" true 1 "$(jq -nc '[range(3000)|{filename:"a\(.).md"}]')"
 
-again() {   # <what> <expected POST> <attempt> <event> <head now> <jobs>
-  rm -f "$t/log"; echo "{\"jobs\":[$6]}" > "$t/jobs.json"; echo "{\"object\":{\"sha\":\"$5\"}}" > "$t/head.json"
-  R=repos/o/r RUN=7 ATTEMPT=$3 EVENT=$4 BRANCH=b SHA=s OWN=true ATTEMPTS=12 bash -e "$t/again.sh" > "$t/said" 2>&1; rc=$?
-  check "$1" "$(cat "$t/log" 2>/dev/null)" "$2"
+again() {   # <what> <expected POSTs> <attempt> <event> <head now> <run's status> <its conclusion> <jobs> [<comments>] [schedule]
+  rm -f "$t/log"; echo "{\"jobs\":[$8]}" > "$t/jobs.json"; echo "{\"object\":{\"sha\":\"$5\"}}" > "$t/head.json"; echo "[${9:-}]" > "$t/comments.json"
+  echo '{"workflow_runs":[{"id":7}]}' > "$t/runs.json"
+  jq -n --arg s "$6" --arg c "$7" --arg e "$4" --argjson a "$3" '{status: $s, conclusion: (if $c == "" then null else $c end), run_attempt: $a, event: $e, head_branch: "b", head_sha: "s",
+    head_repository: {full_name: "o/r"}, repository: {full_name: "o/r"}, pull_requests: (if $e == "pull_request" then [{number: 3}] else [] end)}' > "$t/run.json"
+  R=repos/o/r RUN=$([ "${10:-}" = schedule ] || echo 7) ATTEMPTS=12 WAIT=600 POLL=0 GITHUB_SERVER_URL=https://x bash -e "$t/again.sh" > "$t/said" 2>&1; rc=$?
+  check "$1" "$(paste -sd' ' "$t/log" 2>/dev/null)" "$2"
 }
-none='{"id":5,"conclusion":"cancelled","runner_id":0,"labels":["macos-26"]}'
-again "no Mac came" "POST repos/o/r/actions/jobs/5/rerun" 1 pull_request s "{\"id\":4,\"conclusion\":\"success\",\"runner_id\":9,\"labels\":[\"ubuntu-latest\"]},$none"
-again "no Mac came, on main" "POST repos/o/r/actions/jobs/5/rerun" 1 push other "$none"
-again "the tests failed on the Mac" "" 1 push s '{"id":5,"conclusion":"failure","runner_id":3,"labels":["macos-26"]}'
-again "cancelled while on the Mac" "" 1 push s '{"id":5,"conclusion":"cancelled","runner_id":3,"labels":["macos-26"]}'
-again "our own PC is off" "" 1 push s '{"id":5,"conclusion":"cancelled","runner_id":0,"labels":["self-hosted","eta-win"]}'
-again "the pull request has a newer commit" "" 1 pull_request other "$none"
-again "no Mac came 12 times" "" 12 push s "$none"
+ago() { date -u -d "-$1 seconds" +%FT%TZ; }
+job() { echo "{\"id\":$1,\"status\":\"$2\",\"conclusion\":$3,\"runner_id\":$4,\"labels\":[\"$5\"],\"created_at\":\"$(ago "$6")\"}"; }
+none=$(job 5 completed '"cancelled"' 0 macos-26 1200) linux=$(job 4 completed '"success"' 9 ubuntu-latest 1200)
+again "GitHub gave up on it" "POST actions/jobs/5/rerun POST issues/3/comments" 1 pull_request s completed failure "$linux,$none"
+again "a second time: the same comment" "POST actions/jobs/5/rerun PATCH issues/comments/8" 2 pull_request s completed failure "$none" '{"id":6,"body":"hello"},{"id":8,"body":"<!-- mac-again -->\nx"}'
+again "on main: no comment" "POST actions/jobs/5/rerun" 1 push other completed failure "$none"
+again "11 minutes without a Mac" "POST actions/runs/7/cancel POST actions/jobs/5/rerun POST issues/3/comments" 1 pull_request s in_progress "" "$linux,$(job 5 queued null 0 macos-26 660)" "" schedule
+again "9 minutes" "" 1 pull_request s in_progress "" "$linux,$(job 5 queued null 0 macos-26 540)" "" schedule
+again "11 minutes, but Linux still runs" "" 1 pull_request s in_progress "" "$(job 4 in_progress null 9 ubuntu-latest 900),$(job 5 queued null 0 macos-26 660)" "" schedule
+again "it runs on a Mac since" "" 1 pull_request s in_progress "" "$(job 5 in_progress null 3 macos-26 900)" "" schedule
+again "somebody cancelled the run" "" 1 push s completed cancelled "$none"
+again "the tests failed on the Mac" "" 1 push s completed failure "$(job 5 completed '"failure"' 3 macos-26 900)"
+again "cancelled while on the Mac" "" 1 push s completed failure "$(job 5 completed '"cancelled"' 3 macos-26 900)"
+again "our own PC is off" "" 1 push s completed failure "$(job 5 completed '"cancelled"' 0 eta-win 900)"
+again "the pull request has a newer commit" "" 1 pull_request other completed failure "$none"
+again "no Mac came 12 times" "" 12 push s completed failure "$none"
 check "and says so" "$rc $(grep -c '::error::' "$t/said")" "1 1"
 exit $bad
