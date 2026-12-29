@@ -33,26 +33,26 @@ chmod +x "$t/bin/gh"
 bad=0 jobs=()
 ok() { if eval "$2"; then echo "ok   $name: $1"; else echo "FAIL $name: $1"; sed 's/^/     | /' "$S/log"; bad=1; fi; }
 line() { sed "s/^$1\$/$2/" f > f.new && mv f.new f; }
-new() {   # a project whose main moved on after release/2.7 was cut, and a pull request of two commits for the release
-  name=$1 S=$t/$1; export S; mkdir "$S"; : > "$S/prs"; : > "$S/issues"; : > "$S/titles"; : > "$S/comments"
+new() {   # <case> [<release branch>]: a project whose main moved on after it was cut, and a pull request of two commits for the release
+  name=$1 rel=${2:-release/2.7} S=$t/$1; export S; mkdir "$S"; : > "$S/prs"; : > "$S/issues"; : > "$S/titles"; : > "$S/comments"
   git init -q --bare "$S/origin"; git clone -q "$S/origin" "$S/w" 2>/dev/null; cd "$S/w" || exit 1
-  seq 20 > f; echo x > g; git add .; git commit -qm start; git push -q origin main main:release/2.7
+  seq 20 > f; echo x > g; git add .; git commit -qm start; git push -q origin main "main:$rel"
   echo new > new; git add .; git commit -qm "main moves on"; git push -q origin main
-  git fetch -q; git switch -q --no-track -c fix origin/release/2.7
+  git fetch -q; git switch -q --no-track -c fix "origin/$rel"
   line 5 five; git commit -qam "fix one" --date 2026-01-01T00:00:00Z
   line 15 fifteen; git commit -qam "fix two" --date 2026-01-02T00:00:00Z
   git push -q origin fix:refs/pull/12/head
-  git switch -q --no-track -c rel origin/release/2.7
+  git switch -q --no-track -c rel "origin/$rel"
 }
 merge() { git merge -q --no-ff -m "Merge pull request #12" fix; merged; }
 squash() { git merge -q --squash fix >/dev/null; git commit -qm "A fix (#12)"; merged; }
 rebase() { GIT_COMMITTER_NAME=GitHub git cherry-pick fix~1 fix >/dev/null; merged; }   # new commits, as GitHub makes them
-merged() { SHA=$(git rev-parse HEAD); git push -q origin HEAD:release/2.7; }
+merged() { SHA=$(git rev-parse HEAD); git push -q origin "HEAD:$rel"; }
 main_changes() { git switch -q main; line "$1" "$2"; git commit -qam "main's own"; git push -q origin main; }
 run() {   # NAME=value... : what the workflow does, in a fresh clone of main
   local d; d=$(mktemp -d "$S/run.XXXXXX"); git clone -q "$S/origin" "$d"
   ( cd "$d" && env PATH="$t/bin:$PATH" GH_TOKEN=job APP_TOKEN=app PUSH_URL="$S/origin" GH_REPO=etaaudio/x \
-      NUM=12 TITLE="A fix; \$(touch $t/run-title)" BASE=release/2.7 SHA="$SHA" "$@" \
+      NUM=12 TITLE="A fix; \$(touch $t/run-title)" BASE="$rel" SHA="$SHA" "$@" \
       "$BASH" --noprofile --norc -eo pipefail "$t/script" ) > "$S/log" 2>&1
   rc=$?
 }
@@ -77,6 +77,12 @@ run; ok "run again: still one" "$one_pr"
 ok "branch there, pull request missing: opened" "$one_pr"
 ok "and the branch untouched" '[ "$(git -C "$S/origin" rev-parse backport-12)" = "$before" ]'
 exit $bad) > "$t/merge.out" 2>&1 & jobs+=($!)
+
+(new other-branch-name release-2.4.1
+merge; run
+ok "a pull request that names the branch" "$one_pr && grep -q 'from release-2.4.1)' \"\$S/prs\""
+ok "both changes, on top of main" "$fixed"
+exit $bad) > "$t/other-branch-name.out" 2>&1 & jobs+=($!)
 
 (new squash
 squash; run
