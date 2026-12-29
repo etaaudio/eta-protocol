@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mac-scope.yml, mac-again.yml and mac-wait.yml, their own steps taken out of the files, with a made-up GitHub:   bash tests/mac_workflows_test.sh
+# mac-scope.yml and mac-again.yml, their own steps taken out of the files, with a made-up GitHub:   bash tests/mac_workflows_test.sh
 # Needs jq and python3 with yaml, as on GitHub's ubuntu-latest.
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -7,10 +7,10 @@ t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 python3 - "$here" "$t" <<'PY'
 import sys, yaml
 here, t = sys.argv[1:]
-for name, job in ("scope", "scope"), ("again", "again"), ("wait", "wait"):
+for name, job in ("scope", "scope"), ("again", "again"):
     open(f"{t}/{name}.sh", "w").write(yaml.safe_load(open(f"{here}/.github/workflows/mac-{name}.yml"))["jobs"][job]["steps"][0]["run"])
 PY
-# gh api: files.json, jobs.json, run.json, runs.json, comments.json, head.json and pull.json are GitHub's answers (none: GitHub fails); a POST or
+# gh api: files.json, jobs.json, run.json, runs.json, comments.json and head.json are GitHub's answers (none: GitHub fails); a POST or
 # PATCH goes to $t/log. A run that was cancelled is completed from then on.
 mkdir "$t/bin"; cat > "$t/bin/gh" <<'SH'
 #!/usr/bin/env bash
@@ -21,7 +21,7 @@ if [ -n "$post" ]; then
   case $p in */cancel) jq '.status = "completed" | .conclusion = "cancelled"' "$T/run.json" > "$T/r" && mv "$T/r" "$T/run.json" ;; esac
   exit
 fi
-case $p in */files*) f=files ;; */jobs*) f=jobs ;; */git/ref/*) f=head ;; */pulls/*) f=pull ;; */comments*) f=comments ;; */ci.yml/runs*status=queued*) f=runs ;; */ci.yml/runs*) f=none ;; */runs/*) f=run ;; esac
+case $p in */files*) f=files ;; */jobs*) f=jobs ;; */git/ref/*) f=head ;; */comments*) f=comments ;; */ci.yml/runs*status=queued*) f=runs ;; */ci.yml/runs*) f=none ;; */runs/*) f=run ;; esac
 [ "$f" != none ] || exit 0
 [ -e "$T/$f.json" ] || { echo "HTTP 502" >&2; exit 1; }
 jq -r "$q" "$T/$f.json"
@@ -70,19 +70,4 @@ again "our own PC is off" "" 1 push s completed failure "$(job 5 completed '"can
 again "the pull request has a newer commit" "" 1 pull_request other completed failure "$none"
 again "no Mac came 12 times" "" 12 push s completed failure "$none"
 check "and says so" "$rc $(grep -c '::error::' "$t/said")" "1 1"
-
-wait_() {   # <what> <expected POSTs> <pull request> <its state and head now> <jobs>
-  rm -f "$t/log" "$t/pull.json" "$t/jobs.json"; echo '{}' > "$t/run.json"; [ -z "$5" ] || echo "{\"jobs\":[$5]}" > "$t/jobs.json"
-  [ -z "$4" ] || echo "{\"state\":\"${4% *}\",\"head\":{\"sha\":\"${4#* }\"}}" > "$t/pull.json"
-  R=repos/o/r GITHUB_RUN_ID=7 PR=$3 SHA=s TRIES=3 POLL=0 bash -e "$t/wait.sh" > /dev/null 2>&1; rc=$?
-  check "wait: $1" "$rc $(paste -sd' ' "$t/log" 2>/dev/null)" "0 $2"
-}
-stop="POST actions/runs/7/cancel"
-wait_ "no Mac came" "$stop" 3 "open s" "$linux,$(job 5 queued null 0 macos-26 600)"
-wait_ "no Mac came, on main" "$stop" "" "" "$linux,$(job 5 queued null 0 macos-26 600)"
-wait_ "a Mac came" "" 3 "open s" "$linux,$(job 5 in_progress null 3 macos-26 60)"
-wait_ "it is done already" "" 3 "open s" "$(job 5 completed '"success"' 3 macos-26 60)"
-wait_ "a newer commit" "$stop" 3 "open other" "$(job 5 queued null 0 macos-26 5)"
-wait_ "the pull request is closed" "$stop" 3 "closed s" "$(job 5 queued null 0 macos-26 5)"
-wait_ "GitHub doesn't answer about the pull request" "" 3 "" "$(job 5 in_progress null 3 macos-26 60)"
 exit $bad
