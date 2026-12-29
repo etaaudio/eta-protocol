@@ -21,6 +21,7 @@
 *   **Revision 1.17 (2026-12-24):** a sender can send a receiver a signed update file (Section 7.5): the messages UPDATE (type `0x19`) and UPDATE_STATE (`0x1A`), tags `0x27`–`0x2C`, and SYSTEM in CAPS. Optional for both sides; without SYSTEM nothing changes. A receiver before 1.17 drops UPDATE as an unknown type. Revision 1.16 is set aside for a change not merged yet.
 *   **Revision 1.18 (2026-12-25):** USB blocks of 5 and 10 ms. A receiver that takes blocks over 2 ms says the largest in CAPS, with BLOCK_MAX_US (tag `0x2D`); 5000 and 10000 µs, up to that, are then values of BLOCK_US too (Section 7.4). An earlier sender ignores it, and an earlier receiver is never asked.
 *   **Revision 1.19 (2026-12-25):** songs sent ahead (Section 10.4): a sender that plays files may send them faster than they are played, and the receiver stores them and asks for lost packets again. NACK (type `0x21`) and tags `0x2E`–`0x31`. Optional for both sides: without AHEAD_BYTES in CAPS nothing changes, and a receiver never sends NACK or ARRIVED_TO unless the sender asked with AHEAD_FRAMES.
+*   **Revision 1.20 (2026-12-29):** a sender can ask a receiver to start another system that is already on its card (Section 7.5): OTHER_SYSTEM (tag `0x33`) in CAPS and UPDATE, and step 5, switch, of UPDATE_STEP. NO_WAY_BACK (tag `0x32`) in CAPS says that such a system was started once and didn't stay. Optional for both sides: an earlier sender skips the tags, and an earlier receiver is never asked.
 *   **License:** CC BY 4.0 (see `docs/LICENSE-SPEC`)
 *   **Design document:** `docs/designs/eta_design.md` (revision 3). Where the two disagree on wire behavior, this document wins.
 
@@ -280,7 +281,7 @@ Other codes are reserved. A receiver MUST reject an OPEN with an unknown format 
 | `0x25` | BUFFER_US | revision 1.12. In CAPS 8 bytes: the buffer level, then the smallest the receiver can do; in SET 4 bytes: the level. µs, 250–500,000 | single |
 | `0x26` | BLOCK_US | revision 1.13. In CAPS 8 bytes: the USB block in use, then the one asked for (0 = automatic); in SET 4 bytes: the block, 0 = automatic. µs: 125, 250, 500, 1000 or 2000; from revision 1.18 also 5000 and 10000 | single |
 | `0x27` | SYSTEM | revision 1.17. UTF-8: the system the receiver runs, a space and its version: `beta-os 1.2.0` | single |
-| `0x28` | UPDATE_STEP | 1 byte: 1 = begin, 2 = piece, 3 = end, 4 = keep | single |
+| `0x28` | UPDATE_STEP | 1 byte: 1 = begin, 2 = piece, 3 = end, 4 = keep, 5 = switch (revision 1.20) | single |
 | `0x29` | UPDATE_HEADER | 180 bytes: the header of the update file | single |
 | `0x2A` | UPDATE_PLACE | 4 bytes: a place in the system file, in bytes from its start | single |
 | `0x2B` | UPDATE_DATA | bytes of the system file | list |
@@ -290,6 +291,8 @@ Other codes are reserved. A receiver MUST reject an OPEN with an unknown format 
 | `0x2F` | AHEAD_FRAMES | revision 1.19. In OPEN, 4 bytes: how many frames ahead of the play position the sender would send; in OPEN_OK: how many it may, the same or fewer (Section 10.4) | single |
 | `0x30` | MISSING | revision 1.19. Repeated 12-byte entries: wire position (8 bytes), frames (4 bytes) | list |
 | `0x31` | ARRIVED_TO | revision 1.19. In STATUS, 8 bytes: every frame before this position has arrived | single |
+| `0x32` | NO_WAY_BACK | revision 1.20. In CAPS, 1 byte: 1 = the other system on the card had its one start and didn't stay (Section 7.5) | single |
+| `0x33` | OTHER_SYSTEM | revision 1.20. UTF-8: the name of another system on the card, without a version: `ode-os`. In CAPS: it can be started; in UPDATE: start it (Section 7.5) | single |
 
 ## 7. Messages
 
@@ -318,10 +321,10 @@ Other codes are reserved. A receiver MUST reject an OPEN with an unknown format 
 | Message | Required | Optional |
 |---|---|---|
 | HELLO | VERSIONS | NAME, DEVICE_ID, HOST_ID |
-| CAPS | VERSIONS (the one chosen version), NAME, FORMATS, MAX_PACKET, STATE | DAC_NAME, DEVICE_ID, BUFFER_MS, BUFFER_US, OUTPUTS, WAITING, BLOCK_US, BLOCK_MAX_US, AHEAD_BYTES, SYSTEM |
+| CAPS | VERSIONS (the one chosen version), NAME, FORMATS, MAX_PACKET, STATE | DAC_NAME, DEVICE_ID, BUFFER_MS, BUFFER_US, OUTPUTS, WAITING, BLOCK_US, BLOCK_MAX_US, AHEAD_BYTES, SYSTEM, NO_WAY_BACK, OTHER_SYSTEM |
 | SET | at least one of BUFFER_MS, BUFFER_US, OUTPUT_ID, PAIR_ID, BLOCK_US | — |
 | SYNC | GENERATION, TARGET_LAG | — |
-| UPDATE | UPDATE_STEP; begin and end: UPDATE_HEADER; piece: UPDATE_PLACE, UPDATE_DATA; keep: SYSTEM | — |
+| UPDATE | UPDATE_STEP; begin and end: UPDATE_HEADER; piece: UPDATE_PLACE, UPDATE_DATA; keep: SYSTEM; switch: OTHER_SYSTEM | — |
 | UPDATE_STATE | UPDATE_RESULT; while receiving: UPDATE_PLACE | — |
 | OPEN | GENERATION, FORMAT, RATE, MAX_PACKET, PACKETS_PER_CYCLE, CYCLE_US | TAKEOVER, AHEAD_FRAMES |
 | OPEN_OK | GENERATION | ALSA_BUFFER, ALSA_PERIOD, AHEAD_FRAMES |
@@ -332,7 +335,7 @@ Other codes are reserved. A receiver MUST reject an OPEN with an unknown format 
 | NACK | GENERATION, MISSING | — |
 | ERROR | ERROR_CODE | VERSIONS, ERROR_TEXT |
 
-*   **Missing required TLV:** the message MUST be dropped and counted.
+*   **Missing required TLV:** the message MUST be dropped and counted. A switch (UPDATE_STEP 5) without OTHER_SYSTEM is refused instead (Section 7.5).
 *   **CAPS with an empty FORMATS list** (length 0) means the receiver has no usable DAC (state NO_DAC).
 
 ### 7.3 Message rules
@@ -397,6 +400,24 @@ UPDATE_RESULT is a state and a reason:
 *   **No music meanwhile:** OPEN gets ERROR `BUSY` (`0x0007`), also with TAKEOVER, which senders of any revision already handle. STATUS, HELLO and PROBE go on as always.
 *   **Keep:** SYSTEM names the version to keep. If it is the running one, the receiver makes it the usual one, if it isn't yet, and answers "kept", every time it is asked. Otherwise it refuses with NOTBEGUN and changes nothing.
 *   **The sender** MUST NOT switch to another receiver (Section 11.5) between "begin" and "kept". It sends "keep" once CAPS has the new SYSTEM and, if there was a DAC before, a DAC again.
+
+**Another system on the card (revision 1.20).** A card may hold a second system beside the one that runs, such as ODE beside βETA OS. CAPS says so with two tags, only beside SYSTEM. Every CAPS counts anew: a tag that is missing takes back what an earlier CAPS said.
+
+*   **OTHER_SYSTEM in CAPS:** the system with this name is whole on the card and can be started. The receiver leaves it out when there is none, when only a part of one was written, and while one still waits for its first start. The name has the form of the system in an update file ([`update.md`](update.md)), 1 to 15 characters. A sender takes any other value as no tag.
+*   **NO_WAY_BACK in CAPS:** 1 = the other system had its one start and didn't stay. The receiver leaves it out when that isn't so, or when it doesn't know. A sender takes only one byte with the value 1 as yes. It is only a warning for the user, before a file with another system is sent and before a switch. The receiver refuses nothing for it, and OTHER_SYSTEM may stand beside it.
+*   **Switch** (UPDATE_STEP 5): OTHER_SYSTEM names the system to start. A sender MUST NOT send it to a receiver whose latest CAPS doesn't have that name in OTHER_SYSTEM: an earlier receiver doesn't answer it. The sender SHOULD ask the user first, and closes its own stream before it asks.
+*   **The answer** is UPDATE_STATE: 2 = getting ready, ask again after 0.5 s; 3 = the receiver restarts into the other system, 3 s after it got ready; 5 = refused, and why. Asking again gets the current state and starts nothing twice. From 2 on, until the restart or a refusal, OPEN gets ERROR `BUSY` and "begin" is refused with BUSY.
+*   **Refused,** checked in this order: the name; on trial, or waiting for its first start; on the card and whole; busy; ready to start.
+
+| Reason | When |
+|---|---|
+| 4 SYSTEM | that system isn't on the card or isn't whole, or UPDATE has no OTHER_SYSTEM |
+| 9 TRIAL | the receiver is itself on trial, or the other system still waits for its first start |
+| 10 BUSY | a stream is open, or an update is coming in or being written. The sender may ask again every second, and SHOULD give up after 15 s |
+| 12 WRITE | the receiver couldn't get the other system ready |
+
+*   **One start:** the receiver gives the other system one start. That system makes itself the usual one once it is up. If it doesn't, the next start is the first system's again.
+*   **After "written",** or after 10 s of silence that follow a "writing", the sender waits up to 5 minutes for the restart. Meanwhile it MUST NOT move to any receiver (Section 11.5) but the one meant. The other system is another receiver: it has its own DEVICE_ID and NAME. The switch worked when a receiver answers whose SYSTEM has the name asked for, and that didn't answer before the switch; the sender then pairs with that one. To know who answered before, it SHOULD say HELLO to everyone before it asks for the switch. It failed when the old receiver answers again with a new epoch and its old system in SYSTEM. When neither answers, the sender can't tell: the other system may be up without ETA, or without a SYSTEM.
 
 ## 8. Streams
 
@@ -727,6 +748,8 @@ An implementation states which levels it supports. A receiver that lists a pair 
     *   The check after writing MUST read the card itself, not a copy the system still has in memory. A system that can't do that says so in its documents.
     *   The signing step MUST know the version published before and refuse a jump (another first number, or the second more than one higher) unless told that it is meant.
     *   A sender checks `SYSTEM` with `eta_system_parse` before it shows it.
+    *   A sender checks the form of `OTHER_SYSTEM` (Section 7.5) before it shows it.
+    *   Anyone who can pair can ask for a switch, but only to a system that is on the card already. The program that starts it MUST look at the card itself, and not rely on the network program.
 *   **Least privilege (informative):** raw Ethernet access needs elevated privileges on most systems. Implementations SHOULD drop privileges after opening their network access.
 
 ## 15. Registration considerations
