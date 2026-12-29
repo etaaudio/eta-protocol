@@ -2,8 +2,8 @@ name: Look for newer parts
 
 # The first step of every ETA project's update-parts.yml (eta-protocol > eta-sender, eta-receiver > ETA, BAE Sender,
 # ODE, Lyte OS): takes newer versions of the repositories the project links to and pushes them, as one commit, to its
-# update-parts branch. The project's update-parts.yml then tests that commit with its own ci.yml, and parts-land.yml
-# moves the branch. One file here instead of a copy in each project, so a change travels up by itself.
+# update-parts branch. parts-land.yml then opens a pull request from it, and merges that once its tests passed.
+# One file here instead of a copy in each project, so a change travels up by itself.
 on:
   workflow_call:
     inputs:
@@ -21,6 +21,7 @@ jobs:
     outputs:
       sha: ${{ steps.look.outputs.sha }}
     env:
+      GH_TOKEN: ${{ github.token }}
       BRANCH: ${{ inputs.branch }}
       # A part's parts-wake.yml starts the project with `woken`. Like the hourly look, that doesn't try again an
       # update that failed before; only a run by hand does.
@@ -53,18 +54,32 @@ jobs:
           fi
           # ETA links to two parts that must carry the same protocol: until both have it, wait.
           [ ! -e packaging/check-parts.sh ] || sh packaging/check-parts.sh || { echo "The parts are not in step yet."; exit 0; }
-          # An update that failed stays on update-parts, one that waits for the owner's Mac on update-parts-mac:
-          # the same one is not tried every hour, or each time a part wakes us.
-          for b in update-parts update-parts-mac; do
-            if [ "$AGAIN" != true ] && git fetch -q origin $b 2>/dev/null \
-              && [ "$(git rev-parse "FETCH_HEAD^{tree}" FETCH_HEAD^)" = "$(git write-tree; git rev-parse HEAD)" ]; then
-              echo "This update is already on $b. Run this workflow by hand to try it again."; exit 0
+          # The last update stays on update-parts until it is merged, and its pull request says how it went (parts-land.yml).
+          # The same one is not tried every hour, or each time a part wakes us.
+          if [ "$AGAIN" != true ] && git fetch -q origin update-parts 2>/dev/null; then
+            last=$(git rev-parse FETCH_HEAD) same=false goon=false
+            [ "$(git rev-parse "$last^{tree}" "$last^")" != "$(git write-tree; git rev-parse HEAD)" ] || same=true
+            prs=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&base=$BRANCH&head=$GITHUB_REPOSITORY_OWNER:update-parts&per_page=100" -q ".[]|select(.head.sha == \"$last\").state")
+            case $prs in
+              *open*)   # the same parts are enough: the branch may have moved in other files
+                mapfile -t parts < <(git config -f .gitmodules --get-regexp '\.path$' | cut -d' ' -f2)
+                if git diff --cached --quiet "$last" -- "${parts[@]}" VERSION; then goon=true; fi ;;
+              *closed*) [ $same = false ] || { echo "This update failed or was closed before. Run this workflow by hand to try it again."; exit 0; } ;;
+              *) goon=$same ;;   # it never got a pull request
+            esac
+            if [ $goon = true ]; then
+              echo "This update is already on update-parts, and not merged yet: going on with it."
+              [ "$DRY" = true ] || echo "sha=$last" >> "$GITHUB_OUTPUT"
+              exit 0
             fi
-          done
+          fi
           git config user.name "ETA Audio"
           git config user.email 361787505+etaaudio@users.noreply.github.com
           git commit -q -m "Update parts" -m "$msg"
           git log -1 --format=%B
           [ "$DRY" != true ] || { echo "dry-run: nothing pushed."; exit 0; }
-          git push -q -f origin HEAD:refs/heads/update-parts
+          # Refused when the branch got newer workflow files since the last update: github.token may not change those on
+          # an existing branch. A new one is no change.
+          git push -q -f origin HEAD:refs/heads/update-parts \
+            || { git push -q origin :refs/heads/update-parts; git push -q origin HEAD:refs/heads/update-parts; }
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"

@@ -3,7 +3,7 @@ name: Hygiene
 # Every change, documentation too: that's where emails and addresses end up.
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/*']
   pull_request:
 
 permissions:
@@ -21,4 +21,5 @@ jobs:
       - uses: actions/checkout@v5
       - run: bash tests/hygiene_check_test.sh
       - run: bash tests/report_sha_test.sh
+      - run: bash tests/parts_flow_test.sh
       - run: bash tests/backport_test.sh
