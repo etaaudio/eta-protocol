@@ -52,8 +52,8 @@ jobs:
     with: { ignore: 'README.md docs/ADVANCED.md docs/LICENSE-SPEC docs/status-socket.md docs/update.md .github/workflows/[!c]* tests/*wake* tests/*hygiene* tests/parts_* tests/backport* tests/report_sha* tests/mac_workflows* scripts/*' }
   macos:
     needs: [tested, scope]
-    # GitHub's Intel Macs: its arm64 ones are often all taken, and jobs that wait for one also hold up our others. If none comes within
-    # 10 minutes, ci-mac-again.yml asks for the other kind.
+    # GitHub's Intel Macs: its arm64 ones are often all taken, and jobs that wait for one also hold up our others: they
+    # have ci-apple-silicon.yml. If no Intel one comes within 10 minutes, ci-mac-again.yml asks for the other kind.
     if: ${{ !cancelled() && needs.tested.outputs.same != 'true' && needs.scope.outputs.mac != 'false' }}
     name: macOS
     permissions: { contents: read, statuses: write }
@@ -87,20 +87,6 @@ jobs:
         run: |
           ids=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses" --paginate -q ".[] | select(.context == \"Mac\") | .id")
           grep -qx "${ID:-none}" <<< "$ids" || { echo "::error::the Mac status this run posted (id ${ID:-none}) is not on the pull request's commit $HEAD_SHA"; exit 1; }
-
-  macos-arm64:   # the same tests as Apple Silicon programs, which an Intel Mac can't run
-    needs: macos   # after it, so that this one's wait for a machine doesn't hold it up
-    if: ${{ !cancelled() && needs.macos.result == 'success' }}   # without this, the skipped job `tested` skips this one too
-    name: macOS (Apple Silicon)
-    runs-on: ${{ contains('1 3 5 7 9 11', github.run_attempt) && 'macos-26' || 'macos-15' }}
-    timeout-minutes: 60
-    env: { DEVELOPER_DIR: /Applications/Xcode_26.3.app }   # on both
-    steps:
-      - uses: actions/checkout@v5
-      - name: tests/mac.sh
-        run: |
-          command -v flac >/dev/null || brew install flac
-          sh tests/mac.sh
 
   windows:
     needs: tested
