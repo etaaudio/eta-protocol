@@ -1,0 +1,56 @@
+name: Move the branch
+
+# The last step of every ETA project's update-parts.yml: once the project's ci.yml passed with the newer parts
+# (parts-look.yml), the branch moves to them. If there is a beta.yml, it is started after an update with `run`,
+# this run's number: the image the tests built is in its artifacts.
+# ponytail: trusts that a part's main is tested: changes get there by pull request, or by this.
+on:
+  workflow_call:
+    inputs:
+      branch: { type: string, required: true }
+      sha: { type: string, required: true }     # parts-look.yml's commit
+      test: { type: string, required: true }    # needs.test.result
+      wait-for-mac: { type: boolean, default: true }   # with a tests/mac.sh, main moves once the Mac tests passed too
+    outputs:
+      moved: { value: "${{ jobs.land.outputs.moved }}" }
+
+permissions:
+  contents: write
+  actions: write   # start beta.yml
+
+jobs:
+  land:
+    name: Move the branch
+    runs-on: ubuntu-latest
+    outputs:
+      moved: ${{ steps.pass.outputs.moved }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: ${{ inputs.branch }}
+      SHA: ${{ inputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: '${{ inputs.sha }}', fetch-depth: 0 }
+      - id: pass
+        if: inputs.test == 'success'
+        env: { MAC: '${{ inputs.wait-for-mac }}' }
+        run: |
+          if [ "$MAC" = true ] && [ -e tests/mac.sh ]; then   # our own Mac's tests, or GitHub's when asked (ci.yml with mac)
+            git push -q -f origin "$SHA:refs/heads/update-parts-mac"; git push -q origin :refs/heads/update-parts
+            echo "Every test but the Mac's passed: waiting for that."; exit 0
+          fi
+          git push origin "$SHA:refs/heads/$BRANCH"   # refused if it moved meanwhile: the next look tries again
+          echo "moved=true" >> "$GITHUB_OUTPUT"
+          git push -q origin :refs/heads/update-parts
+          [ ! -e .github/workflows/beta.yml ] || gh workflow run beta.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f run="$GITHUB_RUN_ID"
+      - if: inputs.test != 'success'
+        run: |
+          # No free runner is not a failed test: forget the attempt, so the next look tries again.
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --paginate -q '.jobs[]|select(.name|startswith("test / "))|"\(.conclusion) \(.name)"')
+          failed=$(echo "$jobs" | grep '^failure ' || true)
+          if [ -z "$failed" ]; then
+            git push -q origin :refs/heads/update-parts
+            exit 0
+          fi
+          echo "$BRANCH stays as it is. Failed: $failed"
+          exit 1
