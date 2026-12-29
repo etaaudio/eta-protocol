@@ -1,0 +1,47 @@
+name: Mac again
+
+# GitHub gives up on a job that got no Mac within 15 minutes ("not acquired by Runner of type hosted"): its required check
+# is then cancelled for good. This starts that job again. Nothing else: not a job that ran and failed, not a run that
+# somebody or a newer push cancelled. In each project, a workflow of its own:
+#   on: { workflow_run: { workflows: [CI], types: [completed] } }
+#   jobs:
+#     again:
+#       if: github.event.workflow_run.conclusion == 'failure'
+#       permissions: { actions: write, contents: read }
+#       uses: etaaudio/eta-protocol/.github/workflows/mac-again.yml@<commit>
+on:
+  workflow_call:
+    inputs:
+      attempts: { type: number, default: 12, description: "Give up after this many attempts, 15 minutes each" }
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  again:
+    name: No Mac came?
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          R: repos/${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          OWN: ${{ github.event.workflow_run.head_repository.full_name == github.repository }}
+          ATTEMPTS: ${{ inputs.attempts }}
+        run: |
+          # cancelled without ever having had a runner, in a run that nobody cancelled (its conclusion is failure)
+          job=$(gh api "$R/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            -q '[.jobs[]|select(.conclusion == "cancelled" and (.runner_id // 0) == 0 and any(.labels[]; startswith("macos-")))][0].id // ""')
+          [ -n "$job" ] || { echo "Every Mac job had a Mac."; exit 0; }
+          # an old commit's run would cancel the newer one's
+          if [ "$EVENT" = pull_request ] && [ "$OWN" = true ] && [ "$(gh api "$R/git/ref/heads/$BRANCH" -q .object.sha)" != "$SHA" ]; then
+            echo "$BRANCH has moved on."; exit 0
+          fi
+          [ "$ATTEMPT" -lt "$ATTEMPTS" ] || { echo "::error::No Mac came in $ATTEMPT attempts. Start the job again by hand."; exit 1; }
+          gh api -X POST "$R/actions/jobs/$job/rerun" --silent
+          echo "No Mac came (attempt $ATTEMPT): asked again."

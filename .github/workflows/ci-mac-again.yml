@@ -1,0 +1,12 @@
+name: CI, Mac again
+
+on:
+  workflow_run: { workflows: [CI], types: [completed] }
+
+permissions: {}
+
+jobs:
+  again:
+    if: github.event.workflow_run.conclusion == 'failure'
+    permissions: { actions: write, contents: read }
+    uses: ./.github/workflows/mac-again.yml

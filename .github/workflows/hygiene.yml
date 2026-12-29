@@ -22,4 +22,5 @@ jobs:
       - run: bash tests/hygiene_check_test.sh
       - run: bash tests/report_sha_test.sh
       - run: bash tests/parts_flow_test.sh
+      - run: bash tests/mac_workflows_test.sh
       - run: bash tests/backport_test.sh
