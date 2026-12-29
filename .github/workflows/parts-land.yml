@@ -74,6 +74,10 @@ jobs:
             [ -n "$run" ] || { echo "absent ci.yml did not start on the pull request."; return; }
             read -r id status conclusion <<< "$run"
             [ "$status" = completed ] || { echo running; return; }
+            if [ "$conclusion" = cancelled ]; then   # mac-again.yml holds it while a release waits for a Mac, and starts it again
+              state=$(gh api "$R/commits/$SHA/status?per_page=100" -q '[.statuses[]|select(.context == "Mac queue")][0].state // "none"') || state=pending
+              [ "$state" != pending ] || { echo running; return; }
+            fi
             if [ "$conclusion" != success ]; then
               bad=$(gh api "$R/actions/runs/$id/jobs?per_page=100" --paginate \
                 -q '.jobs[]|select(.conclusion == "failure" or .conclusion == "timed_out" or (.conclusion == "cancelled" and (.runner_id // 0) > 0))|.name') || { echo running; return; }
