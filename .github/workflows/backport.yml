@@ -2,7 +2,8 @@ name: Bring a release fix to main
 
 # A pull request merged into release/* (release/2.7) is opened again as a pull request into main, so no fix stays
 # behind on the release branch. If git can't do that by itself, an issue says what to port by hand.
-# Here for eta-protocol's own releases; the other projects call it from their backport.yml.
+# Here for eta-protocol's own releases; the other projects call it from their backport.yml. Their release
+# branches may have other names: βETA OS's are release-<version>. Nothing below looks at the name.
 # Needs the etaaudio-parts GitHub App with Contents and Pull requests: write (variable PARTS_APP_ID, secret
 # PARTS_APP_KEY): CI doesn't start on a pull request that github.token opened. Without it, every fix gets the issue.
 # A fix to a workflow file gets the issue too: the token doesn't ask for Workflows: write.
