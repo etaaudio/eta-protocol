@@ -66,9 +66,10 @@ check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: '$2', not
 did() { paste -sd' ' "$t/log" 2>/dev/null; }
 
 ago() { date -u -d "-$1 seconds" +%FT%TZ; }
+made=$(ago 1200)   # one time for all: two runs of one branch made in different seconds would look like an older and a newer one
 job() { echo "{\"id\":$1,\"status\":\"$2\",\"conclusion\":$3,\"runner_id\":$4,\"labels\":[\"${5// /\",\"}\"],\"created_at\":\"$(ago "$6")\"}"; }
 run() {   # <id> <commit> <status> <conclusion> <jobs> [<jq: what else is different>]
-  jq -nc --argjson id "$1" --arg sha "$2" --arg s "$3" --arg c "$4" --argjson jobs "[$5]" --arg at "$(ago 1200)" --arg end "$(ago 60)" '{$id, path: ".github/workflows/ci.yml", status: $s,
+  jq -nc --argjson id "$1" --arg sha "$2" --arg s "$3" --arg c "$4" --argjson jobs "[$5]" --arg at "$made" --arg end "$(ago 60)" '{$id, path: ".github/workflows/ci.yml", status: $s,
     conclusion: (if $c == "" then null else $c end), run_attempt: 1, event: "pull_request", head_branch: "b", head_sha: $sha, html_url: "https://x/o/r/actions/runs/\($id)",
     created_at: $at, updated_at: $end, head_repository: {full_name: "o/r"}, repository: {full_name: "o/r"}, pull_requests: [], $jobs}|'"${6:-.}"
 }
@@ -111,6 +112,9 @@ again "it waits for its turn in a concurrency group" "" 1 pull_request s in_prog
 again "it runs on a Mac since" "" 1 pull_request s in_progress "" "$(job 5 in_progress null 3 macos-26 900)"
 again "somebody cancelled the run" "" 1 push s completed cancelled "$none"
 again "the tests failed on the Mac" "" 1 push s completed failure "$(job 5 completed '"failure"' 3 macos-26 900)"
+check "and that is no error here" "$rc" 0
+again "the tests failed on Linux, no Mac job" "" 1 push s completed failure "$(job 4 completed '"failure"' 9 ubuntu-latest 900)"
+check "nor is that" "$rc" 0
 again "cancelled while on the Mac" "" 1 push s completed failure "$(job 5 completed '"cancelled"' 3 macos-26 900)"
 again "our own PC is off" "" 1 push s completed failure "$(job 5 completed '"cancelled"' 0 eta-win 900)"
 again "the pull request has a newer commit" "" 1 pull_request other completed failure "$none"
