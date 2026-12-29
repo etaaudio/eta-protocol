@@ -1,8 +1,8 @@
 name: Mac wait
 
-# For a Mac job that nothing may wait for: the tests on Apple Silicon, for which GitHub often has no Mac. If its run got no Mac within
+# For a Mac job that nothing may wait for. If its run got no Mac within
 # 10 minutes, the run is cancelled, which says nothing about the change. So it is if the pull request has a newer commit by then.
-# The Mac job has a workflow of its own, ci-apple-silicon.yml, because only whole runs can be cancelled, and beside it:
+# The Mac job has a workflow of its own, because only whole runs can be cancelled, and beside it:
 #   concurrency: { group: apple-silicon, queue: max }   # one at a time: a waiting job takes one of the organization's 5 places for Macs
 #   jobs:
 #     wait:
@@ -39,4 +39,4 @@ jobs:
             [ "$came" = 0 ] || exit 0
             sleep "$POLL"
           done
-          stop "No Apple Silicon Mac came within 10 minutes: not tested there."
+          stop "No Mac came within 10 minutes: not tested there."
