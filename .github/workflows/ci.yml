@@ -1,12 +1,12 @@
 name: CI
 
-# Docs-only changes do not run it; docs/SPEC.md does (test_proto checks the code against it).
+# A push of only docs does not run it; docs/SPEC.md does (test_proto checks the code against it).
+# Pull requests always run it: a required check that never starts can't be merged past, least of all into release/*.
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/*']
     paths-ignore: ["**.md", "docs/**", "!docs/SPEC.md"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**", "!docs/SPEC.md"]
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   tested:   # the pull request had exactly these files and passed: not tested again
-    if: github.event_name == 'push' && github.ref_name == 'main'
+    if: github.event_name == 'push' && (github.ref_name == 'main' || startsWith(github.ref_name, 'release/'))
     uses: etaaudio/ETA/.github/workflows/tested.yml@main
   linux:
     needs: tested

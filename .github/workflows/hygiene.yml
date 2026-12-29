@@ -3,7 +3,7 @@ name: Hygiene
 # Every change, documentation too: that's where emails and addresses end up.
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/*']
   pull_request:
 
 permissions:
