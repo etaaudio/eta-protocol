@@ -40,6 +40,14 @@ jobs:
       - name: Decoder against the reference flac
         run: sh tests/decode_test.sh
 
+  parts:
+    name: Who links whom (parts-wake.yml)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: sh tests/parts_wake_test.sh
+        env: { GH_TOKEN: '${{ github.token }}' }
+
   macos:
     name: macOS
     if: inputs.mac || github.event.pull_request.head.repo.fork   # else on our own Mac (ETA's packaging/mac-updates.sh)
