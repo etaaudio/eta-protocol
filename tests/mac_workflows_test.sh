@@ -149,6 +149,7 @@ github "$(pr 3 feat main),$(fork 4 fix release/2.7)" "$(feat),$(fix)"; go; check
 github "$(pr 3 feat main),$(fork 4 fix main release-blocker)" "$(feat),$(fix)"; go; check "unless we gave it the label" "$(did)" "$hold $first"
 github "$(pr 3 feat main)" "$(feat),$(fix 90 '.event = "push" | .head_branch = "release/2.7"')"; go; check "a push to release/* goes first" "$(did)" "$hold"
 github "$(pr 3 feat main)" "$(feat),$(fix 90 '.event = "push" | .head_branch = "v2.7.0" | .path = ".github/workflows/release.yml"')"; go; check "release.yml goes first" "$(did)" "$hold"
+github "$(pr 3 feat main)" "$(feat),$(fix 90 '.path = ".github/workflows/release.yml" | .head_repository.full_name = "x/r"')"; go; check "but not a release.yml from somebody's copy" "$(did)" ""
 github "$prs" "$(feat "" "" "" '.event = "push" | .head_branch = "v2.7.0" | .path = ".github/workflows/release.yml"'),$(fix)"; go; check "and is never held" "$(did)" "$first"
 github "$prs" "$(feat),$(fix 30)"; go; check "it waits for less than a minute: nobody is held yet" "$(did)" "$first"
 github "$prs" "$(feat "" "" "$(job 5 in_progress null 3 macos-26 300)"),$(fix)"; go; check "an ordinary job on a Mac is left alone" "$(did)" "$first"

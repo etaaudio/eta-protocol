@@ -2,8 +2,8 @@ name: Mac again
 
 # Who gets a Mac. GitHub runs 5 Mac jobs at once for all the organization's public projects together. In each project, this is the only
 # workflow that acts on ci.yml's Mac jobs that wait:
-# - A release goes first: a run of release.yml, a push to release/*, a pull request into release/* (not from
-#   somebody's copy of the project) or one with the label release-blocker.
+# - A release goes first: a run of release.yml, a push to release/*, a pull request into release/* (none of these
+#   from somebody's copy of the project) or one with the label release-blocker.
 #   Once its Mac job has waited a minute, the project's other ci.yml runs that only wait for a Mac are held: cancelled, with the status
 #   "Mac queue" on their commit, which says who goes first. A release of another project in `pool` counts too. As soon as no release waits
 #   for a Mac, the held Mac jobs are started again. The status is set before the cancel and cleared after the new start: so a held run is
@@ -85,7 +85,7 @@ jobs:
           }
           first() {   # <runs> <open pull requests>
             jq -c --argjson prs "$2" 'map(.head_sha as $s | .first = ([$prs[]|select(.first and .sha == $s)|"#\(.number)"][0]
-              // if .ci|not then "the release \(.head_branch)" elif .event == "push" and (.head_branch|startswith("release/")) then .head_branch else null end))' <<< "$1"
+              // if .ci|not then (if .own then "the release \(.head_branch)" else null end) elif .event == "push" and (.head_branch|startswith("release/")) then .head_branch else null end))' <<< "$1"
           }
           # shellcheck disable=SC2016   # jq's own variables
           macs() {   # <repo> <runs>: with their Mac jobs, state unknown if GitHub doesn't answer. Of several, the one that waits
