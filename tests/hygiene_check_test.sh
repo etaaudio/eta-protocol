@@ -79,5 +79,70 @@ fresh; put src/a.c "/* SPDX-License-Identifier: GPL-""2.0 */"; pass "GPL without
 fresh; put README.md "This system has no GPL code: no GPL-""3.0 parts."; pass "a line saying no GPL" --check-no-gpl
 fresh; cp "$check" hygiene-check.sh; git add -A; pass "the check script itself" --check-no-gpl
 
+# --check-status-sha: each way a commit status can land on GitHub's merge commit fails; the report-sha form passes.
+wf() {   # the steps of a pull_request workflow's job
+  put .github/workflows/ci.yml "on: [push, pull_request]
+jobs:
+  mac:
+    runs-on: macos-latest
+    permissions: { contents: read, statuses: write }
+    steps:
+      - uses: actions/checkout@v5
+$1"
+}
+helper='      - id: report-sha   # the pull request'"'"'s own commit
+        uses: etaaudio/eta-protocol/.github/actions/report-sha@0123456789abcdef0123456789abcdef01234567'
+post='      - name: Record it
+        env: { GH_TOKEN: x }
+        run: gh api "repos/$GITHUB_REPOSITORY/statuses/'
+fresh; wf "$helper
+$post"'${{ steps.report-sha.outputs.sha }}" -f context=Mac -f state=success
+      - name: Read it back
+        run: gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses" -q .[].id
+      # gh api repos/x/statuses/$(git rev-parse HEAD) in a comment is fine'; pass "status on report-sha's commit" --check-status-sha
+fresh; wf "      - uses: ./.github/actions/report-sha
+        id: report-sha
+      - env: { SHA: '\${{ steps.report-sha.outputs.sha }}' }
+        run: gh api \"repos/\$GITHUB_REPOSITORY/statuses/\$SHA\" -f state=success"; pass "report-sha's commit through env, local action" --check-status-sha
+fresh; wf "$post"'$(git rev-parse HEAD)" -f state=success'; fails "status on git rev-parse HEAD" "ci.yml:8: posts a commit status without the commit from" --check-status-sha
+fresh; wf "$post"'${{ github.sha }}" -f state=success'; fails "status on github.sha" "posts a commit status with git rev-parse HEAD or github.sha" --check-status-sha
+fresh; wf "$post"'$GITHUB_SHA" -f state=success'; fails "status on GITHUB_SHA" "posts a commit status with git rev-parse HEAD or github.sha" --check-status-sha
+fresh; wf "$post"'${SHA:-$(git rev-parse HEAD)}" -f state=success
+        env: { SHA: "${{ github.event.pull_request.head.sha }}" }'; fails "the inline form of Phase A" "without the commit from eta-protocol's report-sha" --check-status-sha
+fresh; wf "$helper
+$post"'${{ steps.report-sha.outputs.sha || github.sha }}" -f state=success'; fails "report-sha with a github.sha fallback" "with git rev-parse HEAD or github.sha" --check-status-sha
+fresh; wf "$post"'${{ steps.report-sha.outputs.sha }}" -f state=success'; fails "report-sha's output without its step" 'without a step with "id: report-sha"' --check-status-sha
+fresh; wf '      - uses: myrotvorets/set-commit-status-action@v2
+        with: { sha: "${{ github.event.pull_request.head.sha }}", status: success }'; fails "a commit status action without report-sha" "ci.yml:8: posts a commit status without" --check-status-sha
+fresh; wf "$helper
+$post"'\${SHA:-\$(git rev-parse HEAD)}" -f state=success
+        env: { SHA: "\${{ steps.report-sha.outputs.sha }}" }'; fails "report-sha with a rev-parse HEAD fallback" "with git rev-parse HEAD or github.sha" --check-status-sha
+fresh; wf "${helper/id: report-sha/id: sha}
+$post"'${{ steps.report-sha.outputs.sha }}" -f state=success'; fails "the report-sha action under another id" 'without a step with "id: report-sha"' --check-status-sha
+fresh; wf '      - id: report-sha
+        uses: actions/github-script@v7
+        with: { script: "core.setOutput(\"sha\", context.sha)" }
+'"$post"'${{ steps.report-sha.outputs.sha }}" -f state=success'; fails "id report-sha on another action" 'ci.yml:8: the step with "id: report-sha" does not use' --check-status-sha
+fresh; wf "$helper
+      - run: echo \"\${{ steps.report-sha.outputs.sha }}\"
+$post"'$SHA" -f state=success'; fails "report-sha's commit in another step only" "ci.yml:11: posts a commit status without the commit from" --check-status-sha
+fresh; wf "${helper/id: report-sha/id: sha}
+      - id: report-sha
+        uses: actions/github-script@v7
+$post"'${{ steps.report-sha.outputs.sha }}" -f state=success'; fails "id report-sha after a report-sha step" 'ci.yml:10: the step with "id: report-sha" does not use' --check-status-sha
+fresh; wf "${helper/report-sha@/report-sha-old@}
+$post"'${{ steps.report-sha.outputs.sha }}" -f state=success'; fails "an action named like report-sha" 'ci.yml:8: the step with "id: report-sha" does not use' --check-status-sha
+fresh; wf "$helper
+$post"'${{ steps.report-sha.outputs.sha }}" -f state=success'; put .github/workflows/z.yml "jobs:
+  a:
+    steps:
+      - run: echo \"\${{ steps.report-sha.outputs.sha }}\""; fails "report-sha's output in a second workflow without its step" 'z.yml: uses steps.report-sha.outputs.sha without' --check-status-sha
+fresh; wf "$post"'$(git rev-parse HEAD)" -f state=success'; pass "status on HEAD without --check-status-sha" 
+fresh; put .github/workflows/a.yaml "jobs:
+  a:
+    steps:
+      - run: curl -X POST https://api.github.com/repos/o/r/statuses/\$(git rev-parse HEAD)"; put .github/workflows/b.yml "jobs: {}"
+fails "a .yaml workflow, curl" ".github/workflows/a.yaml:4: posts a commit status" --check-status-sha
+
 [ $bad = 0 ] && echo "hygiene_check_test: all passed"
 exit $bad

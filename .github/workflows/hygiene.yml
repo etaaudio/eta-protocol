@@ -20,3 +20,4 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: bash tests/hygiene_check_test.sh
+      - run: bash tests/report_sha_test.sh

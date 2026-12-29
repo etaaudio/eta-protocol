@@ -13,6 +13,7 @@ on:
       check_version: { type: boolean, default: true, description: "VERSION is X.Y.Z and keeps up with eta-protocol's" }
       check_changelog: { type: boolean, default: false, description: "CHANGELOG.md has a heading for VERSION" }
       check_no_gpl: { type: boolean, default: false, description: "No tracked file names a GPL licence" }
+      check_status_sha: { type: boolean, default: true, description: "Workflows post commit statuses on report-sha's commit" }
     secrets:
       PRIVACY_BLOCKLIST: { required: false, description: "Private names, comma or newline separated; never printed" }
 
@@ -41,6 +42,7 @@ jobs:
             ${{ inputs.check_version && '--check-version' || '' }}
             ${{ inputs.check_changelog && '--check-changelog' || '' }}
             ${{ inputs.check_no_gpl && '--check-no-gpl' || '' }}
+            ${{ inputs.check_status_sha && '--check-status-sha' || '' }}
         run: |
           s=.hygiene-tool/scripts/hygiene-check.sh
           [ "$GITHUB_REPOSITORY" != etaaudio/eta-protocol ] || s=scripts/hygiene-check.sh

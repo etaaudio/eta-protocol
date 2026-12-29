@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks an ETA repository for what must never be committed, and that its release number keeps up.
-#   bash scripts/hygiene-check.sh [--check-version] [--check-changelog] [--check-no-gpl]
+#   bash scripts/hygiene-check.sh [--check-version] [--check-changelog] [--check-no-gpl] [--check-status-sha]
 # Run it from anywhere inside the repository. It reads only tracked text files (git ls-files, binaries skipped).
 #
 # Always: personal email addresses, personal home folders (/Users/<name>, /home/<name>), private IPv4 and MAC
@@ -11,18 +11,22 @@
 #   Also on without the flag when VERSION exists and an eta-protocol is linked.
 # --check-changelog: CHANGELOG.md has a "## [<VERSION>]" or "## [Unreleased]" heading.
 # --check-no-gpl: no tracked file names a GPL licence (lines saying "no GPL" or "GPL-free" are fine).
+# --check-status-sha: every workflow step that posts a commit status (the statuses API, or an action with "status"
+#   in its name) takes the commit from eta-protocol's report-sha action (steps.report-sha.outputs.sha), and never
+#   from git rev-parse HEAD or github.sha: on a pull request those are GitHub's merge commit, not the pull request's.
 #
 # .hygiene-allowlist, at the top of the repository: one extended regex per line (# starts a comment). A finding
 # whose "path:line:match" matches one is fine, e.g. a documentation address: ^README\.md:[0-9]+:192\.168\.1\.40$
 set -u
 
-check_version=0 check_changelog=0 check_no_gpl=0
+check_version=0 check_changelog=0 check_no_gpl=0 check_status_sha=0
 for a in "$@"; do
   case $a in
     --check-version) check_version=1 ;;
     --check-changelog) check_changelog=1 ;;
     --check-no-gpl) check_no_gpl=1 ;;
-    *) echo "usage: $0 [--check-version] [--check-changelog] [--check-no-gpl]" >&2; exit 2 ;;
+    --check-status-sha) check_status_sha=1 ;;
+    *) echo "usage: $0 [--check-version] [--check-changelog] [--check-no-gpl] [--check-status-sha]" >&2; exit 2 ;;
   esac
 done
 
@@ -131,6 +135,38 @@ if [ $check_no_gpl = 1 ]; then
     grep -q -i -E 'no GPL|GPL-free|without GPL' <<< "$text" ||
       fail "$file:$ln: names a GPL licence ('${rest#*:}'); this repository must stay GPL-free"
   done < <(find_all 'GPL-[23]\.0|GPLv[23]|GNU General Public Licen[s]e' '' '')
+fi
+
+if [ $check_status_sha = 1 ]; then
+  # A step starts at "- key:"; full-line comments are skipped. ponytail: reads text, not YAML, so a step that takes
+  # the commit from a variable set elsewhere (job env, a script file) is not seen.
+  wf=(); while IFS= read -r x; do wf+=("$x"); done < <(git ls-files -- '.github/workflows/*.yml' '.github/workflows/*.yaml')
+  [ ${#wf[@]} = 0 ] || while IFS= read -r line; do fail "$line"; done < <(awk '
+    function end_step() {
+      if (posts && blk !~ /steps\.report-sha\.outputs\.sha/)
+        print f ":" at ": posts a commit status without the commit from eta-protocol'\''s report-sha action (steps.report-sha.outputs.sha)"
+      if (posts && blk ~ /rev-parse[ \t]+HEAD|github\.sha|GITHUB_SHA/)
+        print f ":" at ": posts a commit status with git rev-parse HEAD or github.sha, which on a pull request is GitHub'\''s merge commit; use steps.report-sha.outputs.sha alone"
+      if (id && !helper) print f ":" at ": the step with \"id: report-sha\" does not use the report-sha action"
+      if (id && helper) good = 1
+      posts = helper = id = 0; blk = ""
+    }
+    function end_file() {
+      end_step()
+      if (used && !good) print f ": uses steps.report-sha.outputs.sha without a step with \"id: report-sha\" that uses the report-sha action"
+      used = good = 0
+    }
+    FNR == 1 { if (NR > 1) end_file(); f = FILENAME; at = 1 }
+    /^[ \t]*#/ { next }
+    /^[ \t]*- [A-Za-z_-]+:/ { end_step(); at = FNR }
+    {
+      blk = blk "\n" $0
+      if ($0 ~ /statuses\// || ($0 ~ /^[ \t]*(- )?uses:/ && $0 ~ /[Ss]tatus/)) posts = 1
+      if ($0 ~ /steps\.report-sha\.outputs\.sha/) used = 1
+      if ($0 ~ /^[ \t]*(- )?uses:.*\/report-sha(@|[ \t]*(#.*)?$)/) helper = 1
+      if ($0 ~ /^[ \t]*(- )?id:[ \t]*report-sha[ \t]*(#.*)?$/) id = 1
+    }
+    END { end_file() }' "${wf[@]}" || echo "hygiene: the commit status check could not run")
 fi
 
 if [ $failed = 0 ]; then echo "hygiene: ok"; else echo "hygiene: failed (see above)" >&2; fi
