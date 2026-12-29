@@ -94,7 +94,8 @@ jobs:
                     others: (.id as $id | [$all[]|select(.status != "completed" and .id != $id)]|length)}]
                 | sort_by({waiting: 0, running: 1, cancelled: 2}[.state] // 3, .got)[0] // {state: "none"}') || mac='{"state":"unknown"}'
               # a run that was cancelled ends as cancelled, one that GitHub gave up on as a failure
-              jq -c --argjson mac "$mac" '. + $mac | .waits = (.state == "waiting" or (.conclusion == "failure" and .state == "cancelled" and .hosted and (.got|not)))' <<< "$run"
+              jq -c --argjson mac "$mac" '. + $mac | .waits = (.state == "waiting" or (.conclusion == "failure" and .state == "cancelled" and .hosted and (.got|not)))
+                | if .first and .state == "none" and .status != "completed" then . + {waits: true, age: 0} else . end' <<< "$run"   # a release's Mac job may be still to come
             done | jq -sc .
           }
           unknown() { known=; echo "::warning::GitHub doesn't say whether a release waits in ${1:-this project}: no held run is started again now."; }
@@ -184,7 +185,7 @@ jobs:
               [ -n "${said[$sha]}" ] || continue
               # the newest, and since when it isn't success
               read -r state at url < <(jq -r 'map(select(.context == "Release blocker"))|.[:(map(.state)|index("success")) // length]|"\(.[0].state // "none") \(.[-1].at // 0) \(.[0].url // "")"' <<< "${said[$sha]}")
-              waits=$(jq -r --arg s "$sha" 'map(select(.head_sha == $s and (.first // ""|startswith("#"))))|if any(.waits) then map(select(.waits))[0].html_url elif any(.state == "unknown") then "unknown" else "" end' <<< "$1")
+              waits=$(jq -r --arg s "$sha" 'map(select(.head_sha == $s and .state != "none" and (.first // ""|startswith("#"))))|if any(.waits) then map(select(.waits))[0].html_url elif any(.state == "unknown") then "unknown" else "" end' <<< "$1")
               minutes=$((($(date +%s) - at) / 60))
               case $state-$waits in
                 *-unknown | none- | failure-?*) ;;

@@ -214,6 +214,9 @@ github "$(pr 4 fix main)" "$(fix 300)" ".[\"o/r\"].statuses = [$(waits failure 6
 github "$prs" "$(feat),$(fix)"; printf '%s\n' . ".[\"o/r\"] |= ($(mac 8))" . . > "$t/then"
 PASSES=10 go; check "it looks again every minute until the release has its Mac" "$(did) $(wc -l < "$t/then")" "$hold $first $restart $ended 2"
 github "$prs" "$(feat),$(fix)"; PASSES=10 go; check "10 times at most" "$(did) $(grep -c 'o/r/actions/runs?status=queued' "$t/calls")" "$hold $first 10"
+github "$prs" "$(feat completed cancelled "$cancelled"),$(run 8 fix in_progress "" "$(job 4 in_progress null 9 ubuntu-latest 5)")"; before "$held"; go; check "the release's Mac job is still to come: nobody is started again" "$(did)" ""
+github "$prs" "$(feat),$(run 8 fix in_progress "" "$(job 4 in_progress null 9 ubuntu-latest 5)")"; echo ".[\"o/r\"].runs[1].jobs += [$(job 6 queued null 0 macos-26 90)]" > "$t/then"
+PASSES=2 go; check "and it is waited for" "$(did)" "$hold $first"
 github "$prs" "$(feat completed cancelled "$cancelled"),$(run 8 fix completed failure "$linux,$(job 6 completed '"cancelled"' 0 macos-26 900)")" '.["o/r"].heads.b = "fix"'
 before "$held"; go; check "GitHub gave up on the release's Mac job: started again, still first" "$(did)" "$first POST actions/jobs/6/rerun"
 github "$prs" "$(feat completed failure "$cancelled" ".updated_at = \"$(ago 2000)\"")" '.["o/r"].heads.b = "feat"'; go; check "GitHub gave up on it more than half an hour ago" "$(did)" ""
