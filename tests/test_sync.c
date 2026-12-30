@@ -94,6 +94,13 @@ int main(void)
     eta_sync_sample(&s, 2400, 0, 0);
     assert(eta_sync_lag_ns(&s, 1000) == 50001000);
     assert(eta_sync_start_frames(RATE, 50001000, 1000) == 2400);
+    /* an output that hangs, or a clock that was set: more than 32 bits of ns hold, either way */
+    eta_sync_reset(&s, RATE);
+    eta_sync_sample(&s, 0, 120000, 0);   /* -2.5 s */
+    assert(eta_sync_lag_ns(&s, 0) == INT32_MIN && eta_sync_lag_ns(&s, -1000) == INT32_MIN);
+    eta_sync_reset(&s, RATE);
+    eta_sync_sample(&s, 120000, 0, 0);
+    assert(eta_sync_lag_ns(&s, 0) == INT32_MAX && eta_sync_lag_ns(&s, 60000000) == INT32_MAX);
     puts("sync ok");
     return 0;
 }
