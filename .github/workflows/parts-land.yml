@@ -126,7 +126,7 @@ jobs:
           url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$n
           echo "$url"
 
-          refused=0
+          refused=0 last=
           while :; do
             v=$(verdict)
             if [ "$v" = passed ] && [ "$MAC" = true ] && [ -e tests/mac.sh ]; then   # ETA's packaging/mac-updates.sh tests update-parts-mac
@@ -143,10 +143,15 @@ jobs:
               else
                 echo "$out"
                 case $out in *"(HTTP 4"*) refused=$((refused + 1)) ;; esac   # GitHub being down is no refusal
-                [ $refused -lt 3 ] || v="failed GitHub refused the merge: $(echo "$out" | tail -n 1)"
+                [ $refused -lt 3 ] || { v="failed GitHub refused the merge: $(echo "$out" | tail -n 1)"; break; }
               fi
             fi
-            case $v in passed | running* | absent*) ;; *) break ;; esac
+            # Closed only when two looks in a row say the same: a Mac job that nobody ran ends its run, and mac-again.yml starts it again a moment later.
+            case $v in
+              again* | failed*) [ "$v" != "$last" ] || break; last=$v v=running ;;
+              passed | running | absent*) last= ;;
+              *) break ;;
+            esac
             [ $SECONDS -lt "$WAIT" ] || break
             sleep "$POLL"
           done
