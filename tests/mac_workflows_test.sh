@@ -121,6 +121,16 @@ again "the pull request has a newer commit" "" 1 pull_request other completed fa
 again "no Mac came 12 times" "" 12 push s completed failure "$none"
 check "and says so" "$rc $(grep -c '::error::' "$t/said")" "1 1"
 
+# Two runs: one that needs nothing must not end the look before the one that waits. In both orders, as GitHub may list them so.
+waits=$(run 7 s in_progress "" "$linux,$(job 5 queued null 0 macos-15-intel 660)" '.event = "push"')
+for nothing in "its Linux job runs:in_progress::$(job 14 in_progress null 9 ubuntu-latest 900)" "no Mac job, and Linux failed:completed:failure:$(job 14 completed '"failure"' 9 ubuntu-latest 900)"; do
+  IFS=: read -r what s c jobs <<< "$nothing"
+  other=$(run 6 other "$s" "$c" "$jobs" '.event = "push" | .head_branch = "c"')
+  for both in "$other,$waits" "$waits,$other"; do
+    github "" "$both"; go; check "another run needs nothing ($what): the one that waits is started again" "$rc $(did)" "0 POST actions/runs/7/cancel POST actions/jobs/5/rerun"
+  done
+done
+
 # A release goes first. Run 7 (job 5) is an ordinary pull request's, commit feat; run 8 (job 6) one that a release waits for, commit fix.
 feat() { run 7 feat "${1:-in_progress}" "${2:-}" "$linux,${3:-$(job 5 queued null 0 macos-26 300)}" "${4:-}"; }
 fix() { run 8 fix queued "" "$linux,$(job 6 queued null 0 macos-26 "${1:-90}")" "${2:-}"; }
