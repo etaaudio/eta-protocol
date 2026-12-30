@@ -34,7 +34,7 @@ void eta_sync_reset(eta_sync *s, uint32_t rate);
 /* arrived_pos: first position of a cycle-start packet; played: the DAC's play position at that
  * packet's arrival (fractional: committed - delay, moved to the arrival time at the nominal rate). */
 void eta_sync_sample(eta_sync *s, uint64_t arrived_pos, double played, uint64_t now_ns);
-/* Lag in ns for STATUS SYNC_LAG, including this DAC's own latency. */
+/* Lag in ns for STATUS SYNC_LAG, including this DAC's own latency. Beyond +-2.1 s (an output that hangs): the nearest that fits. */
 int32_t eta_sync_lag_ns(const eta_sync *s, int32_t dac_latency_ns);
 /* Follower: what to do this cycle to hold target_ns (the leader's lag). On DROP or REPEAT the
  * estimate moves by the frame, so one error is corrected once. REALIGN: restart output by the start rule. */

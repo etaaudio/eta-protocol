@@ -35,7 +35,8 @@ void eta_sync_sample(eta_sync *s, uint64_t arrived_pos, double played, uint64_t 
 
 int32_t eta_sync_lag_ns(const eta_sync *s, int32_t dac_latency_ns)
 {
-    return (int32_t)(s->lag * 1e9 / s->rate) + dac_latency_ns;
+    double ns = s->lag * 1e9 / s->rate + dac_latency_ns;
+    return ns >= INT32_MAX ? INT32_MAX : ns <= INT32_MIN ? INT32_MIN : (int32_t)ns;
 }
 
 static double frames_of(const eta_sync *s, int32_t target_ns, int32_t dac_latency_ns)
