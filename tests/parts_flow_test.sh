@@ -167,6 +167,17 @@ project; step look; tests cancelled > "$FAKE/then"; echo '{"jobs":[{"name":"macO
 is "no runner is no failure" test $code = 0; is "update-parts is gone" none has update-parts
 step look; is "the next look tries again" test -n "$sha"
 
+echo "== mac-again.yml starts it again between two looks"
+again='jq ".[-1] += {status: \"queued\", conclusion: null}" runs.json > x && mv x runs.json'
+for c in cancelled failure; do   # cancelled by mac-again.yml, or given up by GitHub
+  project; step look; echo '{"jobs":[{"name":"macOS","conclusion":"cancelled","runner_id":0}]}' > "$FAKE/jobs.json"
+  { tests $c; echo "cat > then <<'THEN'"; echo "$again"; echo "cat > then <<'LAST'"; tests success success; printf 'LAST\nTHEN\n'; } > "$FAKE/then"; step land
+  is "$c: it lands in the same pull request" test "$(git -C "$HUB" rev-parse main^2) $(jq length "$FAKE/pulls.json")" = "$sha 1"
+  is "$c: and was never closed" none logged "^closed"
+done
+project; step look; first=$sha; tests cancelled > "$FAKE/then"; echo '{"jobs":[{"name":"macOS","conclusion":"cancelled","runner_id":0}]}' > "$FAKE/jobs.json"; WAIT=0 step land
+is "seen only once when the time is up: left open" test "$code $(jq -r '.[0].state' "$FAKE/pulls.json")" = "0 open"; step look; is "the next look goes on with it" test "$sha" = "$first"
+
 echo "== held for a release (mac-again.yml)"
 project; step look; first=$sha; tests cancelled > "$FAKE/then"; echo '{"jobs":[{"name":"macOS","conclusion":"cancelled","runner_id":0}]}' > "$FAKE/jobs.json"
 echo '{"statuses":[{"context":"Mac queue","state":"pending"}]}' > "$FAKE/statuses.json"; WAIT=1 step land
