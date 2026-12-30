@@ -94,7 +94,7 @@ scope "more files than GitHub lists" true 1 '[range(3000)|{filename: "a\(.).md"}
 
 go() {   # mac-again.yml, once; the passes, the Macs' label and the pool can be set before it
   rm -f "$t/log" "$t/calls"
-  { R=repos/o/r MAC=${MAC:-^macos-} POOL=${POOL-ETA r} OVERDUE=30 ATTEMPTS=12 GRACE=60 WAIT=600 SPARE=300 PASSES=${PASSES:-1} EVERY=60 POLL=5 bash -e "$t/again.sh" > "$t/said" 2>&1; rc=$?; } 2> /dev/null
+  { R=repos/o/r MAC=${MAC:-^macos-} POOL=${POOL-ETA r} OVERDUE=30 ATTEMPTS=12 GRACE=60 SPARE=300 PASSES=${PASSES:-1} EVERY=60 bash -e "$t/again.sh" > "$t/said" 2>&1; rc=$?; } 2> /dev/null
 }
 again() {   # <what> <expected POSTs> <attempt> <event> <head now> <run's status> <its conclusion> <jobs> [<comments>]
   github "$(pr 3 "$5" main)" "$(run 7 s "$6" "$7" "$8" ".run_attempt = $3 | .event = \"$4\" | if .event == \"pull_request\" then .pull_requests = [{number: 3}] else . end")" \
@@ -105,9 +105,7 @@ none=$(job 5 completed '"cancelled"' 0 macos-26 1200) linux=$(job 4 completed '"
 again "GitHub gave up on it" "POST actions/jobs/5/rerun POST issues/3/comments" 1 pull_request s completed failure "$linux,$none"
 again "a second time: the same comment" "POST actions/jobs/5/rerun PATCH issues/comments/8" 2 pull_request s completed failure "$none" '{"id":6,"body":"hello"},{"id":8,"body":"<!-- mac-again -->\nx"}'
 again "on main: no comment" "POST actions/jobs/5/rerun" 1 push other completed failure "$none"
-again "11 minutes without a Mac" "POST actions/runs/7/cancel POST actions/jobs/5/rerun POST issues/3/comments" 1 pull_request s in_progress "" "$linux,$(job 5 queued null 0 macos-26 660)"
-again "9 minutes" "" 1 pull_request s in_progress "" "$linux,$(job 5 queued null 0 macos-26 540)"
-again "11 minutes, but Linux still runs" "" 1 pull_request s in_progress "" "$(job 4 in_progress null 9 ubuntu-latest 900),$(job 5 queued null 0 macos-26 660)"
+again "an hour without a Mac: it keeps its place" "" 1 pull_request s in_progress "" "$linux,$(job 5 queued null 0 macos-15-intel 3600)"
 again "it waits for its turn in a concurrency group" "" 1 pull_request s in_progress "" "$linux,$(job 5 pending null 0 macos-26 900)"
 again "it runs on a Mac since" "" 1 pull_request s in_progress "" "$(job 5 in_progress null 3 macos-26 900)"
 again "somebody cancelled the run" "" 1 push s completed cancelled "$none"
@@ -121,13 +119,13 @@ again "the pull request has a newer commit" "" 1 pull_request other completed fa
 again "no Mac came 12 times" "" 12 push s completed failure "$none"
 check "and says so" "$rc $(grep -c '::error::' "$t/said")" "1 1"
 
-# Two runs: one that needs nothing must not end the look before the one that waits. In both orders, as GitHub may list them so.
-waits=$(run 7 s in_progress "" "$linux,$(job 5 queued null 0 macos-15-intel 660)" '.event = "push"')
+# Two runs: one that needs nothing must not end the look before the one that GitHub gave up on. In both orders, as GitHub may list them so.
+given_up=$(run 7 s completed failure "$linux,$none" '.event = "push"')
 for nothing in "its Linux job runs:in_progress::$(job 14 in_progress null 9 ubuntu-latest 900)" "no Mac job, and Linux failed:completed:failure:$(job 14 completed '"failure"' 9 ubuntu-latest 900)"; do
   IFS=: read -r what s c jobs <<< "$nothing"
   other=$(run 6 other "$s" "$c" "$jobs" '.event = "push" | .head_branch = "c"')
-  for both in "$other,$waits" "$waits,$other"; do
-    github "" "$both"; go; check "another run needs nothing ($what): the one that waits is started again" "$rc $(did)" "0 POST actions/runs/7/cancel POST actions/jobs/5/rerun"
+  for both in "$other,$given_up" "$given_up,$other"; do
+    github "" "$both"; go; check "another run needs nothing ($what): the one that GitHub gave up on is started again" "$rc $(did)" "0 POST actions/jobs/5/rerun"
   done
 done
 
@@ -165,7 +163,7 @@ github "$prs" "$(feat),$(fix 30)"; go; check "it waits for less than a minute: n
 github "$prs" "$(feat "" "" "$(job 5 in_progress null 3 macos-26 300)"),$(fix)"; go; check "an ordinary job on a Mac is left alone" "$(did)" "$first"
 github "$prs" "$(feat "" "" "$(job 4 in_progress null 9 ubuntu-latest 300),$(job 5 queued null 0 macos-26 300)"),$(fix)"; go; check "so is a run whose Linux job still runs" "$(did)" "$first"
 github "$prs" "$(feat "" "" "$(job 5 pending null 0 macos-26 300)"),$(fix)"; go; check "and one that waits its turn in a concurrency group" "$(did)" "$first"
-github "$prs" "$(feat "" "" "$(job 5 queued null 0 macos-26 660)"),$(fix)" '.["o/r"].heads.b = "feat"'; go; check "11 minutes without a Mac behind a release: held, not started again" "$(did)" "$hold $first"
+github "$prs" "$(feat "" "" "$(job 5 queued null 0 macos-26 660)"),$(fix)" '.["o/r"].heads.b = "feat"'; go; check "11 minutes without a Mac behind a release: held" "$(did)" "$hold $first"
 
 cancelled=$(job 5 completed '"cancelled"' 0 macos-26 900) held=$(status feat "Mac queue" pending 7)
 github "$prs" "$(feat completed cancelled "$cancelled")"; go; check "a run somebody cancelled is never started again" "$(did)" ""

@@ -9,10 +9,10 @@ name: Mac again
 #   for a Mac, the held Mac jobs are started again. The status is set before the cancel and cleared after the new start: so a held run is
 #   told from one that somebody cancelled, and the next look finishes what a dead one began.
 # - The status "Release blocker" on a release's pull request says that it waits. After `overdue` minutes it fails, and so does this run, once.
-# - A Mac job that waited 10 minutes without getting a machine is cancelled and started again. So is one that GitHub gave up on by
-#   itself, which it does after some 15 minutes ("not acquired by Runner of type hosted"). A comment on the
-#   pull request says so. Only for GitHub's own Macs.
-# Nothing else is touched: not a job that had a machine, not one that waits for its turn in a concurrency group ("pending"), not a run that
+# - A Mac job that GitHub gave up on by itself ("not acquired by Runner of type hosted") is started again. A comment on the pull request
+#   says so. Only for GitHub's own Macs. One that still waits keeps its place: with all 5 Macs busy it can take an hour, and a new start
+#   would put it behind the others.
+# Nothing else is touched: not a job that had a machine, not a run that
 # somebody or a newer push cancelled, and not a run whose other jobs aren't done yet, as only whole runs can be cancelled. What GitHub
 # doesn't answer is never guessed: nothing is held or started again on it.
 #
@@ -60,10 +60,8 @@ jobs:
           OVERDUE: ${{ inputs.overdue }}
           ATTEMPTS: ${{ inputs.attempts }}
           GRACE: 60   # seconds a release waits before others make way
-          WAIT: 600   # seconds
           PASSES: 10   # while a release of this project waits, one every
           EVERY: 60   # seconds
-          POLL: 5
           SPARE: 300
         run: |
           # A run here is GitHub's, with `first`: what to call it if it goes first, and its Mac job: job (id), state (waiting, running, cancelled, ...),
@@ -139,22 +137,15 @@ jobs:
             recall "$sha" && jq -e --arg u "$url" '[.[]|select(.context == "Mac queue" and .url == $u)][0].state == "pending"' <<< "${said[$sha]}" > /dev/null
           }
 
-          look() {   # <run>: no Mac came
-            local id status attempt event own branch sha pr job now body c
-            read -r id status attempt event own branch sha job pr < <(jq -r '"\(.id) \(.status) \(.run_attempt) \(.event) \(.own) \(.head_branch) \(.head_sha) \(.job) \(.pr // "")"' <<< "$1")
+          look() {   # <run>: GitHub gave up on it
+            local id attempt event own branch sha pr job now body c
+            read -r id attempt event own branch sha job pr < <(jq -r '"\(.id) \(.run_attempt) \(.event) \(.own) \(.head_branch) \(.head_sha) \(.job) \(.pr // "")"' <<< "$1")
             # an old commit's run would cancel the newer one's
             if [ "$event" = pull_request ] && [ "$own" = true ]; then
               now=$(gh api "$R/git/ref/heads/$branch" -q .object.sha) || now=
               [ "$now" = "$sha" ] || { echo "$id: $branch has moved on."; return 0; }
             fi
             [ "$attempt" -lt "$ATTEMPTS" ] || { echo "::error::Run $id: no Mac came in $attempt attempts. Start the job again by hand."; bad=1; return 0; }
-            if [ "$status" != completed ]; then
-              gh api -X POST "$R/actions/runs/$id/cancel" --silent || return 0
-              for _ in $(seq 24); do
-                [ "$(gh api "$R/actions/runs/$id" -q .status)" != completed ] || break
-                sleep "$POLL"
-              done
-            fi
             gh api -X POST "$R/actions/jobs/$job/rerun" --silent || { echo "::error::Run $id: the Mac job could not be started again."; bad=1; return 0; }
             body="No Mac came for the Mac job (attempt $attempt), so attempt $((attempt + 1)) asks again: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id"
             echo "$body"
@@ -237,8 +228,7 @@ jobs:
               done < <(jq -c --arg free "$free" '.[]|select(.ci and .status != "completed" and .others == 0 and (.state == "running" or (.state == "waiting" and (.first or $free != ""))))' <<< "$all")
               blockers "$all" "$prs"
             fi
-            while IFS= read -r run; do look "$run"; done < <(jq -c --argjson age "$age" --argjson grace "$GRACE" --argjson wait "$WAIT" \
-              ".[]|select(.ci and .hosted and .waits and (.status == \"completed\" or (.age >= \$wait and .others == 0 and (.first or \$age < \$grace))))" <<< "$all")
+            while IFS= read -r run; do look "$run"; done < <(jq -c '.[]|select(.ci and .waits and .status == "completed")' <<< "$all")
           }
           bad=0 again=
           for n in $(seq "$PASSES"); do
